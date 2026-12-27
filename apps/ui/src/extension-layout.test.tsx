@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
-import { extensionUsage, type AccessSettings, type ExtensionUsage, type FlowApi } from '@flow/shared'
+import { extensionUsage, type AccessSettings, type ExtensionUsage, type FlowApi, type SettingsValues } from '@flow/shared'
 import { DetailBlock, ExtensionLayout, UsageList, chosenId, observeUsage, pickItem, withChosen } from './extension-layout'
 import { AgentsTab, RoleRights } from './agents-tab'
 import { skillRights } from './skills-tab'
@@ -86,7 +86,7 @@ it('rereads the usage on the changes it follows and publishes only the latest an
 it('shows the roles in every build, with their rights read only and a link to change them', () => {
   vi.stubGlobal('window', { flow: undefined })
   const api = { settings: { access: vi.fn() }, on: vi.fn() } as unknown as FlowApi
-  const html = renderToStaticMarkup(<AgentsTab account={{ available: true, method: 'chatgpt', mode: 'live' }} api={api} />)
+  const html = renderToStaticMarkup(<AgentsTab account={{ available: true, method: 'chatgpt', mode: 'live' }} api={api} value={{} as SettingsValues} busy={false} change={vi.fn()} />)
   vi.unstubAllGlobals()
   expect(html.match(/role="option"/g)).toHaveLength(3)
   expect(html).toMatch(/aria-selected="true" data-item="role:analyst"/)

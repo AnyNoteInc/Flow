@@ -16,7 +16,7 @@ import { TeamReview, useTeamCards } from './team-review'
 import { binaryFiles, changedFiles, visible, testOutcome, eventCard, eventOperation, observedCard, observedOperation, type CommandCard, type PublicationCard, type ToolCard, type InboxDecision, type InboxItem, type RunSummary, type Verification } from '@flow/shared'
 import { Activity, ArrowRight, Check, CheckCircle2, CircleAlert, Clock, GitBranch, Inbox as InboxIcon, Logs,
   Monitor, SquarePen } from './icons'
-import { ConfigPanel } from './config'
+import { ConfigTrouble } from './config'
 import { Drafts, useDrafts } from './delivery'
 import { Sample } from './sample'
 import './inbox.css'
@@ -307,7 +307,8 @@ export function Inbox({ tab, data, replay, itemId }: {
   const empty = tab === 'history' ? ['История пуста', 'Принятые решения появятся здесь.'] :
     active ? ['Идёт разбор ошибки', active.event.title] :
       ['Нет запросов на одобрение', 'Здесь появятся изменения кода и черновики ответов, которые нужно проверить.']
-  return <div className={tab === 'drafts' ? 'inbox inbox-drafts' : 'inbox'}>
+  const alone = tab === 'drafts' || !data.runs.length && !replay
+  return <div className={alone ? 'inbox inbox-drafts' : 'inbox'}>
     <Card className="inbox-queue">
       <nav aria-label="Входящие">
         <a href="#/inbox" aria-current={tab === 'pending' ? 'page' : undefined}>Нужно ваше решение
@@ -317,6 +318,7 @@ export function Inbox({ tab, data, replay, itemId }: {
           <a href="#/inbox/drafts" aria-current={tab === 'drafts' ? 'page' : undefined}>Черновики</a>}
         <a href="#/inbox/history" aria-current={tab === 'history' ? 'page' : undefined}>История</a>
       </nav>
+      <ConfigTrouble />
       {itemId && tab !== 'drafts' && <p className="inbox-notice"><a href="#/inbox">Все запросы</a></p>}
       {message && <p className="inbox-notice" role="status">{message}</p>}
       {data.memoryError && <p className="inbox-notice" role="status">Предложения памяти недоступны для этого профиля.</p>}
@@ -357,10 +359,9 @@ export function Inbox({ tab, data, replay, itemId }: {
               {active && tab === 'pending' && <a href={runLink(active.id)}>Смотреть прогон</a>}
             </div>}
     </Card>
-    {tab !== 'drafts' && <aside className="inbox-aside">
-      {(data.runs.length > 0 || replay) && <Pulse runs={data.runs} pending={data.pending.length} />}
+    {tab !== 'drafts' && (data.runs.length > 0 || replay) && <aside className="inbox-aside">
+      <Pulse runs={data.runs} pending={data.pending.length} />
       {replay && <Sample />}
-      <ConfigPanel summary />
     </aside>}
   </div>
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { ArrowRight, CircleAlert, CircleCheck, Clock, FolderOpen } from './icons'
-import { Button, Card, Chip } from '@flow/design-system'
+import { CircleAlert, CircleCheck, Clock, FolderOpen } from './icons'
+import { Button, Card, Chip, Notice } from '@flow/design-system'
 import type { ConfigReport, FlowApi } from '@flow/shared'
 
 declare global {
@@ -54,13 +54,13 @@ function OpenFolder({ api }: { api: FlowApi }) {
   )
 }
 
-export function Report({ report, summary }: { report: ConfigReport; summary: boolean }) {
+export function Report({ report }: { report: ConfigReport }) {
   const file = (path: string): { path: string; line?: number; message?: string } => ({ path })
   const groups = [
     { name: 'Загружено', icon: CircleCheck, tone: 'success', entries: report.loaded.map(file) },
     { name: 'Ждут подтверждения', icon: Clock, tone: 'warning', entries: report.pending.map(file) },
     { name: 'Ошибки', icon: CircleAlert, tone: 'error', entries: report.errors },
-  ]
+  ].filter(group => group.entries.length)
 
   return (
     <div className="report" aria-live="polite">
@@ -71,7 +71,7 @@ export function Report({ report, summary }: { report: ConfigReport; summary: boo
             {group.name}
             <Chip>{group.entries.length}</Chip>
           </div>
-          {!summary && group.entries.length > 0 && (
+          {group.entries.length > 0 && (
             <ul>
               {group.entries.map((entry, index) => (
                 <li key={index}>
@@ -88,7 +88,15 @@ export function Report({ report, summary }: { report: ConfigReport; summary: boo
   )
 }
 
-export function ConfigPanel({ summary = false }: { summary?: boolean }) {
+/** S8-14: one line in the Inbox, and only when a file could not be read. */
+export function ConfigTrouble() {
+  const [result, setResult] = useState<Result>('loading')
+  useEffect(() => { if (window.flow) return observeConfig(window.flow, setResult) }, [])
+  if (typeof result !== 'object' || !result.errors.length) return null
+  return <Notice kind="warning" action={<a href="#/extensions">Показать</a>}>Есть файлы настроек с ошибкой.</Notice>
+}
+
+export function ConfigPanel() {
   const api = window.flow
   const [result, setResult] = useState<Result>('loading')
   const [attempt, setAttempt] = useState(0)
@@ -97,13 +105,11 @@ export function ConfigPanel({ summary = false }: { summary?: boolean }) {
     if (api) return observeConfig(api, setResult)
   }, [api, attempt])
 
-  // Beside the Inbox the files are named only when they need the person.
-  if (summary && (!api || result === 'loading' || typeof result === 'object' && !result.pending.length && !result.errors.length)) return null
   return (
     <Card className="config">
       <header>
-        <h2>{summary ? 'Файлы настроек' : 'Папка пользователя'}</h2>
-        {!summary && api && <OpenFolder api={api} />}
+        <h2>Файлы</h2>
+        {api && <OpenFolder api={api} />}
       </header>
       {!api ? (
         <p>Файлы настроек доступны в настольном приложении «Поток».</p>
@@ -118,10 +124,7 @@ export function ConfigPanel({ summary = false }: { summary?: boolean }) {
           }}>Повторить</Button>
         </div>
       ) : (
-        <Report report={result} summary={summary} />
-      )}
-      {summary && (
-        <a href="#/extensions">Показать файлы <ArrowRight size={16} aria-hidden="true" /></a>
+        <Report report={result} />
       )}
     </Card>
   )

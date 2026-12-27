@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Chip, Field, Option, Select } from '@flow/design-system'
 import type { ProfileAction, ProfileCard, ProfileInfo, ProfileRow, RequestResult } from '@flow/shared'
-import { useOwnerGeneration } from './owner'
 import './profile-editor.css'
 
 export const profileLabels = {
@@ -162,31 +161,13 @@ export function ProfileBody({ browser, project, rights, only }: { browser: Profi
   </>
 }
 
-function Browser({ generation, project }: { generation: number; project?: string }) {
-  const [active, choose] = useState<string>()
-  const browser = useProfileBrowser(generation, project, active, choose)
-  const { list, row, draft, busy, create, pick } = browser
-  return <section className="repository-list profile-editor" aria-label="Профили и скиллы">
-    <div className="preference-actions">
-      <Select aria-label="Профиль или скилл" disabled={busy || !!draft} value={row ? identity(row) : ''}
-        onChange={pick}>
-        {list?.rows.map(entry => <Option value={identity(entry)} key={entry.path}>
-          {types[entry.kind]} · {entry.name} · {labels[entry.status]}
-        </Option>)}
-      </Select>
-      {!project && !draft && <><Button disabled={busy} onClick={() => create('profile')}>Новый профиль</Button>
-        <Button disabled={busy} onClick={() => create('skill')}>Новый скилл</Button></>}
-    </div>
-    <ProfileBody browser={browser} project={project} />
-  </section>
-}
-
-function useProjectFilter(generation: number) {
+/** The profiles and skills of one repository, where the training profile has checked copies of it. */
+export function useProjectFilter(generation: number | undefined) {
   const [projects, update] = useState<string[]>([])
   const [project, set] = useState('')
   useEffect(() => {
     const api = window.flow
-    if (!api) return
+    if (!api || generation === undefined) return
     let serial = 0
     const load = () => {
       const request = ++serial
@@ -206,14 +187,4 @@ function useProjectFilter(generation: number) {
       {projects.map(item => <Option key={item} value={item}>{item}</Option>)}
     </Select>
   </label> }
-}
-
-function Workspace({ generation }: { generation: number }) {
-  const { project, control } = useProjectFilter(generation)
-  return <>{control}<Browser generation={generation} project={project} key={project} /></>
-}
-
-export function ProfileEditor() {
-  const generation = useOwnerGeneration()
-  return generation !== undefined ? <Workspace key={generation} generation={generation} /> : null
 }

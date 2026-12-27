@@ -1,74 +1,10 @@
-import { useEffect, useState } from 'react'
-import { Button } from '@flow/design-system'
-import type { ConfigReport, FileArea, FlowApi } from '@flow/shared'
-import { Download, FolderOpen } from './icons'
-import { directories, type SettingsSection } from './setting-groups'
-
-export function FileSources({ group, api }: { group: SettingsSection; api: FlowApi }) {
-  const [report, set] = useState<ConfigReport>()
-  const [error, fail] = useState(false)
-  useEffect(() => {
-    let fresh = true
-    const close = api.on('config.changed', next => { fresh = false; set(next); fail(false) })
-    api.config.report().then(next => { if (fresh) set(next) }, () => { if (fresh) fail(true) })
-    return () => { fresh = false; close() }
-  }, [api])
-  const areas = directories[group] ?? []
-  const match = (path: string) => (path === 'AGENTS.md' && group === 'agents') || areas.some(name => path.startsWith(name + '/'))
-  if (error) return <p role="alert">Не удалось прочитать список файлов.</p>
-  if (!report) return <p role="status">Получаем список файлов…</p>
-  const rows = [
-    ...report.loaded.filter(match).map(name => [name, 'Загружен']),
-    ...report.pending.filter(match).map(name => [name, 'Не подтверждён']),
-    ...report.errors.filter(item => match(item.path)).map(item => [item.path, item.message]),
-  ]
-  return <>
-    <h3>Источники в папке «Потока»</h3>
-    {rows.length ? <ul className="settings-files">{rows.map(([name, state]) =>
-      <li key={name + ' ' + state}><code>{name}</code><span>{state}</span></li>)}</ul> :
-      <p className="preference-caption">В этой группе пока нет пользовательских файлов.</p>}
-  </>
-}
-
-export function GroupActions({ group, api }: { group: SettingsSection; api: FlowApi }) {
-  const [path, saved] = useState('')
-  const [error, fail] = useState(false)
-  const [busy, pending] = useState(false)
-  async function run(area?: FileArea) {
-    if (busy) return
-    fail(false)
-    pending(true)
-    try {
-      if (area) await api.config.openArea(area)
-      else saved(await api.settings.exportGroup(group))
-    } catch { fail(true) } finally { pending(false) }
-  }
-  const areas = directories[group] ?? []
-  return <div className="settings-tools">
-    <div className="preference-actions">
-      {areas.map(area => <Button key={area} variant="text" disabled={busy} onClick={() => void run(area)}>
-        <FolderOpen size={18} />Открыть в папке · {area}/</Button>)}
-      <Button variant="text" disabled={busy} onClick={() => void run()}>
-        <Download size={18} />Экспорт группы</Button>
-    </div>
-    {path && <p role="status">Экспорт сохранён · <code>{path}</code>
-      <Button variant="text" disabled={busy} onClick={() => void run('exports')}>Открыть папку экспорта</Button></p>}
-    {error && <p role="alert">Операция недоступна. Проверьте доступ к папке «Потока».</p>}
-  </div>
-}
+import type { SettingsSection } from './setting-groups'
 
 export function GroupLinks({ group }: { group: SettingsSection }) {
   switch (group) {
-    case 'codex': return <a href="#/processes">Перейти к процессам</a>
-    case 'agents': return <a href="#/processes">Выбрать роль в схеме процесса</a>
     case 'computerUse': return <a href="#/extensions/connections">Проверить готовность и разрешения</a>
-    case 'workflows': return <><p>Условия запуска и правила поступления во «Входящие» задаются в процессах. Изменения расписания требуют одобрения.</p>
-      <div className="preference-actions"><a href="#/processes">Процессы и правила</a><a href="#/processes/schedule">Расписание</a>
-        <a href="#/overview">Маршрут чата</a><a href="#/inbox">Входящие</a></div></>
-    case 'permissions': return <><p>Публикация, отправка и удаление всегда ждут вашего решения.</p>
-      <a href="#/inbox">Перейти во «Входящие»</a></>
+    case 'permissions': return <p>Публикация, отправка и удаление всегда ждут вашего решения.</p>
     case 'data': return <a href="#/logs">Открыть журналы</a>
-    case 'watches': return <a href="#/watches">Открыть наблюдения</a>
     default: return null
   }
 }

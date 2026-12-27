@@ -101,7 +101,7 @@ test('UI prefers fresh notifications, scopes errors to the matching request and 
     await page.getByText('Сохраняем…').waitFor();
     await page.getByRole('button', { name: 'Данные и журналы' }).click();
     await desktop.evaluate(() => globalThis.finishReply({ ok: false }));
-    await page.getByText('Изменения сохраняются автоматически').waitFor();
+    await page.locator('.preferences-form footer[data-state=idle]').waitFor({ state: 'attached' });
     assert.equal(await page.locator('[data-state=failed]').count(), 0);
 
     await page.evaluate(id => { location.hash = '#/processes?run=' + id; }, run.id);

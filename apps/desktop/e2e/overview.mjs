@@ -84,7 +84,7 @@ test('live overview pauses admissions, checks operator revisions and tracks two 
     const finished = await summary();
     assert.deepEqual(finished.totals, { queued: 0, running: 0, completed: 3, waiting: 1, replies: 0, errors: 0 });
     assert.equal(finished.screen, null);
-    assert.ok(await page.locator('.queue-timeline [data-phase=running]').count() > 1);
+    assert.equal(await page.getByRole('region', { name: 'Завершены' }).locator('h3 span').textContent(), '3');
     await page.setViewportSize({ width: 860, height: 600 });
     assert.equal(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth), true);
     await tile(issue.id).getByRole('link', { name: 'К решению' }).click();

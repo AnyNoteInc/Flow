@@ -46,7 +46,6 @@ function EventRow({ line, inThread }: { line: LogLine; inThread: boolean }) {
     <span className="log-level" data-level={line.level}>{levels[line.level]}</span>
     <div className="log-summary">
       {link ? <a href={link} className="log-event">{line.msg}<ArrowRight size={16} /></a> : <strong>{line.msg}</strong>}
-      <code>{line.source} · {line.event}</code>
       {line.run && line.seq && <Remember origin={{ kind: 'log', run: line.run, seq: line.seq, session: line.session }} text={line.msg} />}
       {typeof card === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(card) &&
         <a className="thread-link" href={'#/inbox?item=' + card}>Решение во «Входящих»</a>}
@@ -54,7 +53,7 @@ function EventRow({ line, inThread }: { line: LogLine; inThread: boolean }) {
         Тред Codex · {line.thread.slice(0, 8)}
       </a>}
     </div>
-    {line.data && <details><summary>Подробности</summary><pre>{JSON.stringify(line.data, null, 2)}</pre></details>}
+    <details><summary>Подробности</summary><code>{line.source} · {line.event}</code>{line.data && <pre>{JSON.stringify(line.data, null, 2)}</pre>}</details>
   </li>
 }
 

@@ -136,7 +136,7 @@ export function App() {
           </Suspense>}
           {route.id === 'overview' && <Suspense fallback={<p>Открываем чат…</p>}><Chat {...account} cards={decisions.pending} open={params.get('session') ?? undefined} browser={browsing} browserShown={() => setBrowsing(false)} /></Suspense>}
           {route.id === 'processes/runs' && <Suspense fallback={<p>Открываем прогоны…</p>}>
-            <Overview key={generation} pending={decisions.pending.length} available={working} />
+            <Overview key={generation} available={working} />
             <Processes history replay={account.account?.mode === 'replay'} live={account.account?.mode === 'live'} />
           </Suspense>}
           {route.id === 'activity' && <Suspense fallback={<p>Загружаем активность…</p>}>

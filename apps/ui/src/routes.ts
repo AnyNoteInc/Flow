@@ -45,7 +45,8 @@ export const routes = [...groups.flat(), settings, runs, schedule, connections, 
 // Sections of the earlier menu: links to them live in saved notes and in people's memory.
 const moved: Record<string, Route> = { chat, browser: chat, schedule, agents: extensions, connections, 'inbox/messages': drafts }
 // S8-05: settings sections that left the settings, and the routes their links lead to now.
-const movedSections: Record<string, string> = { connectors: connections.id, connections: connections.id, repos: 'repos' }
+const movedSections: Record<string, string> = { connectors: connections.id, connections: connections.id, repos: 'repos',
+  agents: extensions.id, mcp: servers.id, workflows: processes.id }
 
 export function resolveRoute(hash: string): Route {
   const [path = '', query] = hash.split('?')

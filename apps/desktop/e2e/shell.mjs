@@ -77,7 +77,7 @@ test('isolated renderer and typed IPC in a clean FLOW_HOME', { timeout: 60_000 }
     await page.keyboard.press('ControlOrMeta+k');
     await page.getByRole('textbox', { name: 'Поиск по разделам' }).fill('Расширения');
     await page.keyboard.press('Enter');
-    await page.locator('section').filter({ hasText: 'Папка пользователя' }).getByText('AGENTS.md', { exact: true }).waitFor();
+    await page.locator('section').filter({ hasText: 'Открыть папку' }).getByText('AGENTS.md', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Открыть папку' }).click();
     await page.getByRole('button', { name: 'Открыть папку', disabled: false }).waitFor();
     const initial = await page.evaluate(() => window.flow.config.report());
@@ -98,7 +98,7 @@ test('isolated renderer and typed IPC in a clean FLOW_HOME', { timeout: 60_000 }
     await choose(page.getByLabel('Уровень события'), 'warn');
     await page.getByText('Файлы настроек изменились').waitFor({ timeout: 5000 });
     await page.getByRole('searchbox', { name: 'Поиск по журналу' }).fill('config.changed');
-    await page.getByText('core · config.changed').waitFor({ timeout: 5000 });
+    await page.getByText('core · config.changed').first().waitFor({ state: 'attached', timeout: 5000 });
     assert.deepEqual(await page.evaluate(() => window.flow.logs.query({ source: '../flow.db' })), []);
     await desktop.close();
     desktop = undefined;
