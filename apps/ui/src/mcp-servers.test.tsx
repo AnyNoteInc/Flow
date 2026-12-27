@@ -36,7 +36,7 @@ it('groups the tools by what they do, gives each one right and never offers to a
 })
 
 it('offers to switch on together only what the person has never agreed to', () => {
-  const items = [card({ agreed: false, status: 'new' }), card({ agreed: false, status: 'off' }), card({ status: 'off' }), card({ agreed: false, status: 'off', reason: 'desktop' })]
+  const items = [card({ agreed: false, status: 'new' }), card({ agreed: false, status: 'off' }), card({ status: 'off' }), card({ agreed: false, status: 'off', reason: 'desktop' }), card({ agreed: false, status: 'changed' })]
   expect(untried(items)).toEqual(items.slice(0, 2))
 })
 

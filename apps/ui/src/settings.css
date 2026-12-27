@@ -101,7 +101,8 @@
 .import-change strong { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
 .recovery-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.flow-rows > .import-settings { border-block: 1px solid var(--border-light); }
+.flow-rows > .import-settings { border-top: 1px solid var(--border-light); }
+.import-settings > h3 { padding-top: 16px; }
 /* S8-13: the rights by area: one line for each, its tools under it. */
 .access-rights > details, .access-rights > .flow-row:last-child { border-top: 1px solid var(--border-light); }
 .access-rights summary { display: flex; align-items: center; gap: 8px; min-height: 56px; border-radius: var(--radius-control); cursor: pointer; list-style: none; }

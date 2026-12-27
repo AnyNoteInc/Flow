@@ -40,7 +40,8 @@ test('a server from a file starts only after the person agreed to its command, a
       await answerDialogs(app, 1);
       await button('Включить').click();
       await state('Включён');
-      for (const text of ['Прочитать обращение', 'Только читает', 'Меняет данные']) await card.getByText(text).waitFor();
+      await card.getByRole('combobox', { name: 'Прочитать обращение' }).waitFor();
+      for (const name of ['Только читают', 'Меняют данные', 'Не сообщают, что делают']) await card.getByRole('group', { name }).waitFor();
       const questions = await asked();
       assert.equal(questions.length, 2);
       assert.ok(questions[1].includes(process.execPath) && questions[1].includes('mcp-server.mjs') && questions[1].includes(home));
@@ -55,7 +56,7 @@ test('a server from a file starts only after the person agreed to its command, a
       assert.equal(stale.reason, 'stale');
       assert.equal(ref.path, 'mcp/docs.toml');
       assert.equal((await asked()).length, 2);
-      await button('Включить').click();
+      await button('Включить снова').click();
       await state('Включён');
       assert.equal((await asked()).length, 3);
       await button('Выключить').click();
@@ -72,12 +73,13 @@ test('a server from a file starts only after the person agreed to its command, a
       // A key belongs to the keychain: the file only names it.
       await writeFile(file, programFile('docs') + 'env = { FLOW_DEMO_KEY = "${secret:FLOW_DEMO_KEY}" }\n');
       await card.getByLabel('Ключ FLOW_DEMO_KEY').fill('demo-value-7391');
+      // The last key goes on to the question and the connection by itself.
       await button('Сохранить ключ').click();
-      await button('Включить').click();
       await state('Включён');
       assert.ok(!(await readFile(file, 'utf8')).includes('demo-value'));
       assert.ok(!JSON.stringify([await asked(), await page.evaluate(s => window.flow.mcp.list(s), session)]).includes('demo-value'));
-      await button('Удалить').click();
+      await button('Ещё').click();
+      await page.getByRole('menuitem', { name: 'Удалить' }).click();
       await page.getByRole('dialog').getByRole('button', { name: 'Удалить', exact: true }).click();
       await page.getByText('Серверов пока нет.').waitFor();
       await assert.rejects(readFile(file));

@@ -570,6 +570,7 @@ it('has a server that was switched on during the session in the next message, in
 
 it('waits for a gateway that starts again, and works through its new address (S8-06)', async () => {
   await say('Привет');
+  const { session } = chat();
   const worker = fork.mock.results[0]!.value as EventEmitter & { kill: ReturnType<typeof vi.fn> };
   worker.kill.mockImplementation(() => { queueMicrotask(() => worker.emit('exit')); });
   await gateway.close();
@@ -581,6 +582,8 @@ it('waits for a gateway that starts again, and works through its new address (S8
   agent.gatewayBack(gateway.endpoint);
   await vi.waitFor(async () => expect(await agent.status()).toMatchObject({ available: true }));
   expect(fork).toHaveBeenCalledTimes(2);
+  // The person is still in the same session.
+  await vi.waitFor(() => expect(chat()).toMatchObject({ session, messages: [{ text: 'Привет' }, { role: 'assistant' }] }));
   script = [create('night-errors')];
   expect(await say('Собирай ошибки по ночам')).toMatchObject({ links: [{ kind: 'draft', id: 'night-errors' }] });
 });

@@ -44,8 +44,9 @@ test('the settings matrix applies tool, project, source and watch restrictions a
     assert.equal(tools.find(row => row.name === 'workflow_create' && row.role === 'developer').effective, 'deny');
     const forbidden = { epoch, kind: 'tool', name: 'workflow_publish', role: 'chat', policy: 'allow' };
     await assert.rejects(page.evaluate(raw => window.flow.settings.editAccess(raw), forbidden));
-    await click('MCP-серверы');
-    await select('watch_create', 'deny');
+    await click('Права и безопасность');
+    await page.locator('.access-rights summary').filter({ hasText: 'Наблюдения' }).click();
+    await select('Создавать наблюдения', 'deny');
     await until(page, async () => (await window.flow.settings.access()).tools
       .some(row => row.role === 'chat' && row.name === 'watch_create' && row.effective === 'deny'));
     await assert.rejects(page.evaluate(epoch => window.flow.settings.editAccess({ epoch, kind: 'repo', enabled: false }), epoch));
@@ -85,11 +86,11 @@ test('the settings matrix applies tool, project, source and watch restrictions a
     assert.equal(Date.parse(watch.expiresAt) - Date.parse(watch.createdAt), 3 * 86400_000);
     await assert.rejects(create(input));
     await click('Права и безопасность');
-    await toggle('jira.invalid');
+    await toggle('Jira');
     await until(page, async () => (await window.flow.settings.access()).connections.some(source => source.source === 'jira' && !source.permitted));
     await assert.rejects(sample());
     assert.equal((await page.evaluate(s => window.flow.watches.list(s), session))[0].error, 'denied');
-    await toggle('jira.invalid');
+    await toggle('Jira');
     await until(page, async () => (await window.flow.settings.access()).connections.some(source => source.source === 'jira' && source.online));
     await sample();
     assert.equal((await page.evaluate(s => window.flow.watches.hits(s), session))[0].watchId, watch.id);

@@ -90,7 +90,8 @@ testProfiles('«Расширения» show the state, rights and users of roles
     await servers.getByRole('listbox', { name: 'Серверы' }).locator('[data-item="mcp/docs.toml"]').click();
     const card = detail.getByRole('article', { name: 'Сервер docs' });
     await card.getByRole('button', { name: 'Включить', exact: true }).waitFor();
-    await block('Права').getByText('Ревьюер', { exact: true }).waitFor();
+    await card.getByText('Подробности', { exact: true }).click();
+    await card.getByText('Ревьюер', { exact: true }).waitFor();
     await users().getByRole('link', { name: 'reviewer', exact: true }).waitFor();
     // The step gets the server only through a confirmed profile of its role: not while the profile waits.
     assert.equal(await workflowLink().count(), 0);
@@ -101,8 +102,8 @@ testProfiles('«Расширения» show the state, rights and users of roles
     await reviewer.getByText('Подтверждён', { exact: true }).waitFor();
     await openTab(page, 'Расширения', 'MCP-серверы');
     await servers.getByRole('listbox', { name: 'Серверы' }).locator('[data-item="mcp/docs.toml"]').click();
+    await card.getByText('Подробности', { exact: true }).click();
     await workflowLink().waitFor();
-    await page.locator('.settings-policies').waitFor();
 
     // «Codex»: the sign-in and Computer Use, nothing else.
     await openTab(page, 'Расширения', 'Codex');
@@ -117,6 +118,7 @@ testProfiles('«Расширения» show the state, rights and users of roles
         if (tab === 'Codex') await page.locator('.computer-card .account-status').waitFor();
         else {
           await page.locator('.extension-layout, .flow-list-detail').first().waitFor();
+          if (tab === 'MCP-серверы') await detail.getByText('Подробности', { exact: true }).click();
           await block('Кто пользуется').waitFor();
         }
         assert.ok(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth + 1), tab + ' at ' + width);

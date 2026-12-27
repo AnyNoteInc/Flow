@@ -91,7 +91,7 @@ it('turns on the servers of an older profile with one press, and the window show
   expect(await all()).toMatchObject({ ok: true });
   expect(app.state.questions).toHaveLength(1);
   const [{ message, detail, button }] = app.state.questions as [{ message: string; detail: string; button: string }];
-  expect([message, button]).toEqual(['Включить эти серверы: 3?', 'Включить все']);
+  expect([message, button]).toEqual(['Включить серверы (3)?', 'Включить все']);
   for (const text of [app.card().target, 'Программа: ', 'Папка: ', open.url, locked.url, 'X-Api-Key']) expect(detail).toContain(text);
   expect(detail).not.toMatch(/usr.bin.true|flow-no-such-program/);
   expect(Object.fromEntries(app.list().items.map(item => [item.path.slice(4, -5), [item.status, item.agreed, item.reason]]))).toEqual({
@@ -100,6 +100,10 @@ it('turns on the servers of an older profile with one press, and the window show
   expect(await app.act('setKey', { value: 'demo-value-7391' }, app.card('mcp/tracker.toml'))).toMatchObject({ ok: true });
   expect(app.card('mcp/tracker.toml').status).toBe('on');
   expect(app.state.questions).toHaveLength(1);
+  // A changed one is never agreed to among others.
+  app.write(programFile('docs', '--collection', 'catalog'));
+  expect(await all()).toMatchObject({ ok: true });
+  expect([app.card().status, app.state.questions.length]).toEqual(['changed', 1]);
 });
 
 it('splits a long list between windows, stops at the first refusal and turns on nothing that changed meanwhile', async () => {
@@ -110,7 +114,7 @@ it('splits a long list between windows, stops at the first refusal and turns on 
     app.state.approve = app.state.questions.length === 1;
   };
   expect(await all()).toMatchObject({ ok: true });
-  expect(app.state.questions.map(item => item.message)).toEqual(['Включить эти серверы: 5?', 'Включить эти серверы: 2?']);
+  expect(app.state.questions.map(item => item.message)).toEqual(['Включить серверы (5)?', 'Включить серверы (2)?']);
   expect(app.state.questions[0]!.detail).toContain('Окно 1 из 2');
   expect(app.list().items.map(item => item.status)).toEqual(['new', 'on', 'on', 'on', 'on', 'new', 'new']);
 });

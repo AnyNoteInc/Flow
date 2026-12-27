@@ -90,7 +90,7 @@ testProfiles('stage three forms work with the keyboard, recover from bad input a
         assert.equal(await servers.getByRole('alert').count(), 0);
         await fits('MCP sources');
         await group('Права и безопасность');
-        await region('Права внешних серверов').getByLabel('Узел stdio/docs').waitFor();
+        await page.getByRole('combobox', { name: 'Чьи права' }).waitFor();
         await fits('MCP policies');
         await group('Данные и журналы');
         await activate(button('Создать копию'));

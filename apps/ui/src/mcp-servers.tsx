@@ -114,7 +114,7 @@ export function ServerNotice({ card, refusal }: { card: ServerCard; refusal?: Re
 }
 
 /** One main button for the state the server is in; whatever else can be done stands in the menu. */
-function ServerActions({ api, generation, card, servers, removed }: { api: Api; generation: number; card: ServerCard; servers: Servers; removed: () => void }) {
+function ServerHead({ api, generation, card, servers, removed }: { api: Api; generation: number; card: ServerCard; servers: Servers; removed: () => void }) {
   const [leaving, leave] = useState(false)
   const input = { ...refOf(card), generation }
   const { mcp } = api
@@ -142,14 +142,15 @@ function ServerActions({ api, generation, card, servers, removed }: { api: Api; 
     ...(card.signedIn ? [{ label: 'Выйти', disabled: busy, onSelect: () => void act(() => mcp.authenticate({ ...input, action: 'signOut' })) }] : []),
     ...(card.origin.kind === 'user' ? [{ label: 'Удалить', danger: true, onSelect: () => leave(true) }] : []),
   ]
+  const buttons = main ? <Button variant="primary" disabled={busy} onClick={main.run}>{main.label}</Button> :
+    on && !labels.length && <Button variant="tonal" onClick={off}>Выключить</Button>
   return <>
+    <header><h3>{card.title}</h3><span>{statuses[card.status]}</span>
+      {!!more.length && <Menu label="Ещё" icon={<MoreVertical size={20} />} actions={more} />}</header>
+    {card.origin.kind !== 'user' && <p className="extension-quiet">{origins[card.origin.kind]}{'key' in card.origin && ' ' + card.origin.key}</p>}
+    <ServerNotice card={card} refusal={servers.refusal?.path === card.path ? servers.refusal : undefined} />
     {labels.map(label => <KeyForm key={label ?? ''} label={label} disabled={busy} save={key => void save(key)} />)}
-    <div className="preference-actions">
-      {main ? <Button variant="primary" disabled={busy} onClick={main.run}>{main.label}</Button> :
-        on && !labels.length && <Button variant="tonal" onClick={off}>Выключить</Button>}
-      {!!more.length && <Menu label="Ещё" icon={<MoreVertical size={20} />} actions={more} />}
-      {busy && <span className="extension-quiet" role="status">Подключаемся…</span>}
-    </div>
+    {(buttons || busy) && <div className="preference-actions">{buttons}{busy && <span className="extension-quiet" role="status">Подключаемся…</span>}</div>}
     {leaving && <Dialog title={'Удалить сервер «' + card.title + '»?'} onClose={() => leave(false)} actions={<>
       <Button variant="text" onClick={() => leave(false)}>Отмена</Button>
       <Button variant="primary" onClick={() => { leave(false); void act(() => mcp.remove(input)).then(outcome => { if (outcome?.ok) removed() }) }}>Удалить</Button>
@@ -234,8 +235,8 @@ function AddServer({ api, generation, servers, close, added }: { api: Api; gener
   </Dialog>
 }
 
-/** Servers the person has never agreed to: the files of an earlier version, or put there by hand. */
-export const untried = (items: readonly ServerCard[]) => items.filter(card => !card.agreed && card.reason !== 'desktop')
+/** Servers the person has never agreed to: the files of an earlier version, or put there by hand. One that changed since is asked about by itself. */
+export const untried = (items: readonly ServerCard[]) => items.filter(card => !card.agreed && card.status !== 'changed' && card.reason !== 'desktop')
 
 function ServersList({ api, generation }: { api: Api; generation: number }) {
   const servers = useServers(api, generation)
@@ -262,10 +263,7 @@ function ServersList({ api, generation }: { api: Api; generation: number }) {
     {!items.length ? <Empty action={plus}>Серверов пока нет.</Empty> :
       <ListDetail label="Серверы" items={items} selected={card?.path} onSelect={choose} actions={plus}>
         {card && <article key={card.path} className="extension-block" aria-label={'Сервер ' + card.title}>
-          <header><h3>{card.title}</h3><span>{statuses[card.status]}</span></header>
-          {card.origin.kind !== 'user' && <p className="extension-quiet">{origins[card.origin.kind]}{'key' in card.origin && ' ' + card.origin.key}</p>}
-          <ServerNotice card={card} refusal={refusal?.path === card.path ? refusal : undefined} />
-          <ServerActions api={api} generation={generation} card={card} servers={servers} removed={() => choose('')} />
+          <ServerHead api={api} generation={generation} card={card} servers={servers} removed={() => choose('')} />
           {rights.failed && running(card) && <Notice kind="error" action={<Button variant="text" onClick={rights.retry}>Повторить</Button>}>
             {rights.failed === 'read' ? 'Не удалось прочитать права инструментов.' : 'Право не изменилось. Проверьте его и повторите.'}</Notice>}
           <ServerTools card={card} matrix={rights.matrix} busy={rights.busy} edit={change => void rights.edit(card, change)} />

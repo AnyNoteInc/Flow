@@ -18,7 +18,7 @@ describe('renderer contract', () => {
 
   it('never returns the value of a key with an MCP server', () => {
     const card = { path: 'mcp/docs.toml', revision: 1, digest: 'c'.repeat(64), name: 'docs', title: 'docs', origin: { kind: 'user' }, transport: 'http',
-      target: 'https://example.invalid/mcp', variables: [], keys: [{ label: 'DOCS_TOKEN', saved: true }], signedIn: false, status: 'on',
+      target: 'https://example.invalid/mcp', variables: [], keys: [{ label: 'DOCS_TOKEN', saved: true }], signedIn: false, status: 'on', agreed: true,
       tools: [{ name: 'get_issue', wire: 'getIssue', description: 'Reads', access: 'read' }], removed: [], roles: ['chat'], projects: [], workflows: [] };
     const parse = (patch: object) => requests['mcp.list'].result.safeParse({ items: [{ ...card, ...patch }], errors: [] }).success;
     expect(parse({})).toBe(true);

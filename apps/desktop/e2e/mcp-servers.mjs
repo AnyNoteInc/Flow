@@ -7,8 +7,14 @@ import { companyPackage } from './support/company-package.mjs';
 import { launchCompany } from './support/launch.mjs';
 import { answerDialogs, httpServer, programFile } from './support/mcp-server.mjs';
 import { openTab } from './support/navigate.mjs';
+import { choose } from './support/select.mjs';
 import { publishNotes } from './support/publish-notes.mjs';
 import { until } from './support/workflow.mjs';
+
+const menu = async (page, card, name) => {
+  await card.getByRole('button', { name: 'Ещё' }).click();
+  await page.getByRole('menuitem', { name }).click();
+};
 
 test('outside the training profile a pasted server is added with its key, connected and never shows the key again',
   { timeout: 120_000 }, async () => {
@@ -34,7 +40,7 @@ test('outside the training profile a pasted server is added with its key, connec
       await dialog.getByRole('button', { name: 'Добавить', exact: true }).click();
       const card = page.getByRole('article', { name: 'Сервер Задачи' });
       await card.getByText('Включён', { exact: true }).waitFor();
-      await card.getByText('Прочитать обращение').waitFor();
+      await card.getByRole('combobox', { name: 'Прочитать обращение' }).waitFor();
       const list = await page.evaluate(async () => window.flow.mcp.list({ generation: (await window.flow.chat.state('main')).generation }));
       assert.equal(list.items.length, 1);
       assert.deepEqual(list.items[0].keys, [{ label: 'X-Api-Key', saved: true }]);
@@ -47,9 +53,10 @@ test('outside the training profile a pasted server is added with its key, connec
       for (const place of [JSON.stringify(list), written, JSON.stringify(asked), await page.locator('main').innerText()]) assert.ok(!place.includes('demo-value'));
       assert.ok(server.requests.some(item => item.method === 'tools/list'));
       await server.close();
-      await card.getByRole('button', { name: 'Проверить' }).click();
+      await menu(page, card, 'Проверить связь');
       await card.getByRole('alert').getByText(/Сервер не отвечает/).waitFor();
-      await card.getByRole('button', { name: 'Выключить' }).click();
+      await card.getByRole('button', { name: 'Повторить' }).waitFor();
+      await menu(page, card, 'Выключить');
       await card.getByText('Выключен', { exact: true }).waitFor();
     } finally {
       await app?.close();
@@ -101,8 +108,114 @@ test('an ordinary chat reads through a server at once and changes something ther
       await card.getByRole('button', { name: 'Отклонить' }).click();
       await log.getByText('Отклонено: «add_comment» на сервере «Задачи».').waitFor();
       assert.equal((await readFile(notes, 'utf8')).trim().split('\n').length, 1);
+
+      // The service of the connections dies. It starts again by itself, and the next message has the server.
+      const gateway = () => app.evaluate(({ app }) => app.getAppMetrics().find(item => item.name === 'Flow MCP')?.pid);
+      const lost = await gateway();
+      process.kill(lost, 'SIGKILL');
+      for (let at = Date.now(); [lost, undefined].includes(await gateway());) { assert.ok(Date.now() - at < 20_000); await new Promise(resolve => setTimeout(resolve, 200)); }
+      await say('Найди PAY-241 после сбоя');
+      await card.getByRole('button', { name: 'Отклонить' }).click();
+      await log.getByText('Отклонено: «add_comment» на сервере «Задачи».').nth(1).waitFor();
+
+      // The right on the page of the server holds from the next message on: the tool is not there any more.
+      await openTab(page, 'Расширения', 'MCP-серверы');
+      await choose(server.getByRole('combobox', { name: 'add_comment' }), 'deny');
+      await until(page, async () => (await window.flow.mcp.permissions({ generation: (await window.flow.chat.state('main')).generation })).entries
+        .filter(row => row.tool === 'add_comment').every(row => row.selected === 'deny'));
+      await page.getByRole('link', { name: 'Чат', exact: true }).click();
+      await say('Найди PAY-241 без права');
+      await log.getByText(/^Ответ не получен/).waitFor();
+      assert.equal(await card.count(), 0);
+      assert.equal((await readFile(notes, 'utf8')).trim().split('\n').length, 1);
     } finally {
       await app?.close();
+      await rm(home, { recursive: true, force: true, maxRetries: 3 });
+    }
+  });
+
+test('the servers of an older profile are switched on with one press, after one window with every command and address',
+  { timeout: 120_000 }, async () => {
+    const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-mcpold-'));
+    const keyed = await httpServer({ key: 'demo-value-7391' }), signed = await httpServer({ signIn: true });
+    const http = (name, url) => `[mcp_servers.${JSON.stringify(name)}]\nurl = "${url}"\n`;
+    let app;
+    try {
+      await mkdir(join(home, 'mcp'));
+      const put = (file, text) => writeFile(join(home, 'mcp', file), text);
+      await put('docs.toml', programFile('Документы'));
+      await put('off.toml', programFile('Архив', '--collection', 'catalog') + 'enabled = false\n');
+      await put('tasks.toml', http('Задачи', keyed.url));
+      await put('metrics.toml', http('Метрики', signed.url));
+      await put('gone.toml', '[mcp_servers."Черновики"]\ncommand = "flow-no-such-program"\n');
+      await put('broken.toml', '[mcp_servers.x\n');
+      app = await launchCompany(home, await companyPackage());
+      const page = await app.firstWindow();
+      page.setDefaultTimeout(25_000);
+      await openTab(page, 'Расширения', 'MCP-серверы');
+      await page.getByRole('alert').filter({ hasText: 'mcp/broken.toml' }).waitFor();
+      const open = async name => {
+        await page.getByRole('listbox', { name: 'Серверы' }).getByRole('option', { name: new RegExp('^' + name) }).click();
+        return page.getByRole('article', { name: 'Сервер ' + name });
+      };
+      const state = (card, text) => card.locator('header').getByText(text, { exact: true }).waitFor();
+      // Declined: nothing has started and nothing is on.
+      await answerDialogs(app, 0);
+      const all = page.getByRole('button', { name: 'Включить все' });
+      await all.click();
+      await until(page, () => !document.body.innerText.includes('Включаем…'));
+      assert.deepEqual(await page.evaluate(async () => (await window.flow.mcp.list({ generation: (await window.flow.chat.state('main')).generation })).items.map(item => item.agreed)), Array(5).fill(false));
+      assert.deepEqual([keyed.requests, signed.requests], [[], []]);
+      await answerDialogs(app, 1);
+      await all.click();
+      let card = await open('Документы');
+      await state(card, 'Включён');
+      const asked = await app.evaluate(() => globalThis.questions);
+      assert.equal(asked.length, 2);
+      for (const part of ['Включить серверы (4)?', keyed.url, signed.url, 'Документы', 'Архив', '--collection catalog', process.execPath]) assert.ok(asked[1].includes(part), part);
+      assert.ok(!asked[1].includes('flow-no-such-program'));
+      await all.waitFor({ state: 'detached' });
+      await state(await open('Архив'), 'Включён');
+      card = await open('Черновики');
+      await card.getByRole('alert').getByText(/Программа не найдена/).waitFor();
+      await card.getByRole('button', { name: 'Включить', exact: true }).waitFor();
+
+      // The address names no key: the person says which header carries it. The window never gets it back.
+      card = await open('Задачи');
+      await state(card, 'Нужен ключ');
+      await card.getByLabel('Ключ', { exact: true }).fill('not-the-key-1234');
+      await card.getByRole('button', { name: 'Сохранить ключ' }).click();
+      await card.getByText('Сервер не принял ключ. Введите другой.').waitFor();
+      const file = () => readFile(join(home, 'mcp/tasks.toml'), 'utf8');
+      assert.match(await file(), /Bearer \$\{secret:Authorization\}/);
+      await card.getByLabel('Ключ Authorization').fill('demo-value-7391');
+      await card.getByRole('button', { name: 'Сохранить ключ' }).click();
+      await state(card, 'Включён');
+      assert.doesNotMatch(await file() + await page.locator('main').innerText(), /demo-value|not-the-key/);
+      card = await open('Метрики');
+      await state(card, 'Нужен вход');
+      await app.evaluate(({ shell }) => { shell.openExternal = async url => { await fetch(url); }; });
+      await card.getByRole('button', { name: 'Войти', exact: true }).click();
+      await state(card, 'Включён');
+      await menu(page, card, 'Выйти');
+      await state(card, 'Нужен вход');
+
+      // A changed command is asked about by itself, with the new command in the window.
+      card = await open('Документы');
+      await put('docs.toml', programFile('Документы', '--collection', 'catalog'));
+      await state(card, 'Изменился');
+      assert.equal(await all.count(), 0);
+      await card.getByRole('button', { name: 'Включить снова' }).click();
+      await state(card, 'Включён');
+      assert.ok((await app.evaluate(() => globalThis.questions)).at(-1).includes('--collection catalog'));
+      await menu(page, card, 'Удалить');
+      await page.getByRole('dialog').getByRole('button', { name: 'Удалить', exact: true }).click();
+      await card.waitFor({ state: 'detached' });
+      await assert.rejects(readFile(join(home, 'mcp/docs.toml')), { code: 'ENOENT' });
+    } finally {
+      await app?.close();
+      await keyed.close();
+      await signed.close();
       await rm(home, { recursive: true, force: true, maxRetries: 3 });
     }
   });
@@ -151,6 +264,19 @@ test('a step of a process works only with the servers it names, and its run wait
       assert.equal(run.status, 'completed');
       assert.equal(run.steps.find(step => step.kind === 'agent').summary, 'Комментарий к PAY-241 оставлен.');
       assert.equal((await readFile(notes, 'utf8')).trim().split('\n').length, 1);
+
+      // A card on a process stands in the chat that asked for it, and the chat goes on by itself after the decision.
+      const before = (await page.evaluate(() => window.flow.runs.list())).length;
+      await page.getByRole('link', { name: 'Чат', exact: true }).click();
+      await page.getByRole('textbox', { name: 'Сообщение' }).fill('Запусти процесс plain-notes');
+      await page.getByRole('button', { name: 'Отправить сообщение' }).click();
+      const log = page.getByRole('log', { name: 'Сообщения чата' });
+      await log.getByText('Запуск ждёт вашего решения.').waitFor();
+      assert.equal((await page.evaluate(() => window.flow.runs.list())).length, before);
+      await log.getByRole('article', { name: /^Запуск процесса/ }).getByRole('button', { name: 'Подтвердить действие' }).click();
+      await log.getByText('Разрешено: запуск процесса «Разбор обращений».').waitFor();
+      await log.getByText('Процесс запущен.').waitFor();
+      await until(page, async count => (await window.flow.runs.list()).length === count, before + 1);
     } finally {
       await app?.close();
       await rm(home, { recursive: true, force: true, maxRetries: 3 });

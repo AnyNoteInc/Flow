@@ -6,7 +6,6 @@ import Database from 'better-sqlite3';
 import { answerDialogs, programFile } from './support/mcp-server.mjs';
 import { testProfiles } from './support/stage-three.mjs';
 import { until } from './support/workflow.mjs';
-import { choose } from './support/select.mjs';
 
 const find = 'Найди PAY-241 через docs';
 const comment = 'Оставь учебный комментарий к PAY-241';
@@ -25,7 +24,7 @@ testProfiles('a reviewed MCP source is visible to new threads only and a call th
     await page.evaluate(() => { location.hash = '#/extensions/mcp'; });
   };
   const card = () => page.getByRole('article', { name: 'Сервер docs' });
-  const accept = () => card().getByRole('button', { name: 'Включить', exact: true });
+  const accept = () => card().getByRole('button', { name: /^Включить/ });
   const revoke = () => card().getByRole('button', { name: 'Выключить', exact: true });
   const start = () => page.evaluate(async () => window.flow.chat.route({
     threadId: 'main', generation: (await window.flow.chat.state('main')).generation, route: { kind: 'design' },
@@ -61,7 +60,7 @@ testProfiles('a reviewed MCP source is visible to new threads only and a call th
     await blocked();
     await start();
     await page.getByRole('link', { name: 'Чат', exact: true }).click();
-    await page.getByRole('button', { name: find, exact: true }).click();
+    await page.getByRole('textbox', { name: 'Сообщение' }).fill(find);
     await page.getByRole('button', { name: 'Отправить сообщение' }).click();
     await page.getByText(/Исправление на проверке/).waitFor();
     assert.equal((await result()).error, undefined);
@@ -79,16 +78,19 @@ testProfiles('a reviewed MCP source is visible to new threads only and a call th
     assert.deepEqual(rows.map(item => item.action), ['mcp.allowed', 'mcp.completed', 'mcp.asked', 'mcp.completed', 'mcp.review.approved', 'mcp.review.done']);
     const [id] = JSON.parse(rows[0].fields);
     assert.ok(rows.every(item => JSON.parse(item.fields)[0] === id));
-    await page.getByRole('link', { name: 'Настройки', exact: true }).click();
-    await page.getByRole('button', { name: 'Права и безопасность' }).click();
-    const section = page.getByRole('region', { name: 'Права внешних серверов' });
-    const domain = section.getByRole('combobox', { name: 'Узел stdio/docs' });
-    await choose(domain, 'deny');
-    await section.getByText('Закрыт', { exact: true }).first().waitFor();
+    // A limit on the whole server comes from an earlier version or an import; its page says so and lifts it.
+    await page.evaluate(async () => {
+      const { generation } = await window.flow.chat.state('main');
+      const { epoch, entries: [{ path, revision, digest }] } = await window.flow.mcp.permissions({ generation });
+      await window.flow.mcp.setPermission({ generation, epoch, path, revision, digest, change: { kind: 'domain', policy: 'deny' } });
+      location.hash = '#/extensions/mcp';
+    });
+    const limited = card().getByText('Раньше вы запретили все инструменты этого сервера.'), lift = card().getByRole('button', { name: 'Снять' });
+    await limited.waitFor();
     await blocked();
     await page.evaluate(() => window.flow.settings.export());
-    await choose(domain, 'allow');
-    await section.getByText('Разрешён', { exact: true }).first().waitFor();
+    await lift.click();
+    await limited.waitFor({ state: 'detached' });
     await blocked();
     await start();
     await send(find);
@@ -102,10 +104,10 @@ testProfiles('a reviewed MCP source is visible to new threads only and a call th
       return window.flow.settings.applyImport({ id, digest, generation });
     });
     assert.ok(imported.confirmed && imported.imported.includes('permissions') && !imported.refreshRequired);
-    await until(page, () => document.querySelector('[aria-label="Узел stdio/docs"]')?.dataset.value === 'deny');
+    await limited.waitFor();
     // No call while denied. Reopening the domain must not revive the previous thread.
-    await choose(domain, 'allow');
-    await section.getByText('Разрешён', { exact: true }).first().waitFor();
+    await lift.click();
+    await limited.waitFor({ state: 'detached' });
     await blocked();
     await start();
     await send(find);

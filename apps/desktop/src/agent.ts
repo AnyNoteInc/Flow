@@ -156,6 +156,8 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   let gatewayDown = false;
   let renewal: McpEndpoint | undefined;
   let leavingHost: Electron.UtilityProcess | undefined;
+  /** The session that was open when the connection to Codex broke: the person comes back to it, not to an empty chat. */
+  let interrupted: { owner: string; session: string } | undefined;
   let scheduled: NodeJS.Timeout | undefined;
 
   function updateAccount(value: AuthStatus, reset = false, owner?: string) {
@@ -195,6 +197,11 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     const signed = account.available !== value.available || account.method !== value.method || account.online !== value.online;
     account = value;
     if (ready) routes.sweep();
+    if (ready && interrupted) {
+      const { owner: before, session: id } = interrupted;
+      interrupted = undefined;
+      if (before === currentOwner) void Promise.resolve(handlers['chat.open']!({ threadId: 'main', generation: chat.generation, id })).catch(() => { /* It is in the list. */ });
+    }
     if (changed || reset) watchSession?.();
     publish('auth.changed', account);
     if (signed && !smoke) void computer.accountChanged();
@@ -208,6 +215,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   function disconnect() {
     // The account goes with the connection, and the chat with the account: saved while there is still an owner.
     if (chat.busy && keepWritten()) try { routes.record(); } catch { /* The question is saved already. */ }
+    if (currentOwner && chat.session && chat.messages.length) interrupted = { owner: currentOwner, session: chat.session };
     playback?.disconnected();
     for (const settle of [...pending.values()]) settle({ type: 'fault', code: 'offline' });
     updateAccount(offline);

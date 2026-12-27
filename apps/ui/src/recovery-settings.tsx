@@ -36,13 +36,13 @@ function Copies({ api, generation, disabled }: { api: FlowApi; generation: numbe
   }
   if (!data?.available && !error) return null
   return <>
-    {data && <Row label="Вернуть настройки из копии" hint={selected ? 'Права, доступы, подключения и расписания останутся как сейчас. «Поток» закроется.' : 'Сначала создайте копию.'}>
-      {selected && <div className="recovery-settings">
+    {data && selected && <Row label="Вернуть настройки из копии" hint="Права, доступы, подключения и расписания останутся как сейчас. «Поток» закроется.">
+      <div className="recovery-settings">
         <Select aria-label="Копия настроек" value={file} disabled={disabled || busy} onChange={next => select(next)}>
           {data.entries.map(item => <Option key={item.path} value={item.path}>{new Date(item.createdAt).toLocaleString('ru-RU')} · {label(item.path)}</Option>)}
         </Select>
         <Button variant="tonal" disabled={busy || disabled} onClick={() => void restore()}>Восстановить из копии</Button>
-      </div>}
+      </div>
     </Row>}
     {error && <Notice kind="error">Копия повреждена или принадлежит другому профилю. Выберите другую.</Notice>}
     {message && <Notice>{message}</Notice>}

@@ -19,7 +19,9 @@ export function companyChat({ home, args, send, record }) {
         'x-flow-lease': lease, 'x-flow-thread': thread, 'x-flow-session': session } });
     return response.json();
   }
-  const names = async () => (await call('tools/list', {})).result.tools.map(item => item.name);
+  // Codex reads the list once, when it starts: a server switched on later must come with another process (S8-06).
+  let listed;
+  const names = () => listed ??= call('tools/list', {}).then(({ result }) => result.tools.map(item => item.name));
   async function tool(name, input) {
     const { result, error } = await call('tools/call', { name, arguments: input });
     record({ tool: name, output: error ? 'refused' : result.structuredContent });
@@ -73,6 +75,13 @@ export function companyChat({ home, args, send, record }) {
       const { status } = await tool(name, { target: 'PAY-241', text: 'Проверить повторное нажатие' });
       return JSON.stringify({ report: status === 'waiting' ? 'Комментарий ждёт решения.' : 'Комментарий не создан.' });
     }],
+    // A process with an exact version: the card stands in the chat and its decision comes back by itself (S8-06).
+    [/^Запусти процесс (\S+)/, async ({ tool }, text) => {
+      const id = text.split(' ')[2], { revision, digest } = await tool('workflow_get', { id });
+      const { cardId } = await tool('workflow_run', { id, version: { revision, digest } });
+      return cardId ? 'Запуск ждёт вашего решения.' : 'Процесс запущен без вопроса.';
+    }],
+    [/^Человек разрешил карточку .*workflow_run/, async () => 'Процесс запущен.'],
     [/^Подожди/, ({ step }) => step('Жду', 'get_app_state').then(() => 'Готово.')],
   ];
   return {
@@ -83,6 +92,7 @@ export function companyChat({ home, args, send, record }) {
     stop: ({ threadId }) => stops.get(threadId)?.(),
     async turn(threadId, turnId, text) {
       record({ chat: text, computer });
+      if (lease) await names();
       const stopped = new Promise(resolve => stops.set(threadId, () => resolve('interrupted')));
       const play = plays.find(([start]) => start.test(text))?.[1] ?? (async () => 'Готово.');
       let status = 'completed';

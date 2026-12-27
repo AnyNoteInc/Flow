@@ -350,7 +350,8 @@ export function mcpServers(options: ServersOptions) {
    * because a longer window would not fit the screen and its end would be agreed to unseen.
    */
   const turnOnAll = ({ generation, servers }: ServerActions) => act(generation, undefined, async user => {
-    const entries = servers.map(ref => exactly(user, ref)).filter(entry => !entry.source.value.flow?.desktop_only);
+    // One whose command changed since the person agreed must not hide among the others: it has a window of its own.
+    const entries = servers.map(ref => exactly(user, ref)).filter(({ source, card }) => !source.value.flow?.desktop_only && card.status !== 'changed');
     if (!options.online()) throw new Refused('gateway');
     if (entries.some(entry => busy.has(entry.source.path))) throw new Refused('busy');
     const paths = entries.map(entry => entry.source.path);
@@ -369,7 +370,7 @@ export function mcpServers(options: ServersOptions) {
       let agreed = !pages.length;
       for (const [index, page] of pages.entries()) {
         const many = pages.length > 1 ? ' Окно ' + (index + 1) + ' из ' + pages.length + '.' : '';
-        if (!await options.confirm({ message: page.length > 1 ? 'Включить эти серверы: ' + page.length + '?' : 'Включить сервер «' + page[0]!.entry.card.title + '»?',
+        if (!await options.confirm({ message: page.length > 1 ? 'Включить серверы (' + page.length + ')?' : 'Включить сервер «' + page[0]!.entry.card.title + '»?',
           button: page.length > 1 ? 'Включить все' : 'Включить',
           detail: ['Программы будут работать на этом компьютере с вашими правами, а чат сможет отправлять серверам запросы. Включайте только то, чему доверяете.' + many,
             ...page.map(item => item.text)].join('\n\n') })) break;

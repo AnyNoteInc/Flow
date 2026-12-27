@@ -85,7 +85,7 @@ function Review({ api, disabled, generation, refresh }: Props & { generation: nu
                 <span><del>{row.before}</del> → <b>{row.after}</b></span>
               </div>)}
           </section>)}
-      </div> : <p>Нет доступных изменений.</p>}
+      </div> : <p>Настройки уже такие.</p>}
       <p>Перед заменой сделаем копию. Сравнение действует до {new Date(preview.expiresAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}.</p>
       <div className="import-controls">
         <Button disabled={busy || disabled} onClick={() => void run('cancel')}>Отмена</Button>
