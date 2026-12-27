@@ -51,7 +51,7 @@ export function Watches({ data, selected, live = false }: { live?: boolean; data
 }
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
-const formerName = ({ source, project, target }: WatchView) => watchSources[source] + ' · ' + (project === 'messages' ? 'переписка' : target)
+const formerName = ({ source, project, target }: WatchView) => watchSources[source] + ' · ' + (project === 'messages' ? 'Беседа' : target)
 function row(item: ObservationView | WatchView): ListItem {
   if (!('subject' in item)) return { id: item.id, label: formerName(item), note: 'Закрыто' }
   const value = lastValue(item)

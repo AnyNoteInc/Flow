@@ -70,6 +70,7 @@ export function EventWatches({ data, selected }: { data: WatchData; selected: st
       return <article key={item.id} ref={selected === item.id ? focus : null} aria-label={watchSources[item.source] + ' · ' + title}>
         <strong>{title} · {scenario?.label ?? 'Новый ответ'}</strong>
         <p><span>{watchLabels[active ? item.error ?? 'waiting' : item.status]}</span> · {watchSources[item.source]} · {watchCreators[item.creator]} · {actionLabels[item.action.kind]} · до {shortDate(item.expiresAt)}</p>
+        {item.project === 'messages' && <p>Каналов связи в «Потоке» больше нет, поэтому наблюдение снято.</p>}
         <footer>
           {item.runId && <a href={'#/processes?run=' + item.runId}>Связанный прогон</a>}
           {notice && <a href={'#/inbox?item=' + notice.id}>Открыть карточку</a>}
