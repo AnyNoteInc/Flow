@@ -2,7 +2,7 @@ import type { RunQueue } from '@flow/engine';
 import { replyWaits, type ReplyWaits } from './reply-wait';
 import type { Decision } from './computer-access';
 import type { SessionStart } from './session-runs';
-import { watchDecisions } from './watch-decisions';
+import { shareable, watchDecisions } from './watch-decisions';
 import { eventTools } from './watch-tools';
 import { observationTools, type ObservationToolsOptions } from './observation-tools';
 import { observationService, type ObservationServiceOptions } from './observation-service';
@@ -12,7 +12,7 @@ import { powerMonitor } from 'electron';
 import { createWatcher } from '@flow/watch';
 import type { Storage } from '@flow/db';
 import type { Redactor, SessionLogger } from '@flow/logging';
-import { commChannel,eventCard,eventOperation,observedOperation,sameRevision,sourceKind,standardLimits,type CommChannel,type ObservationCheck, type WatchCheck, type WatchHit, type WatchVerdict } from '@flow/shared';
+import { commChannel,eventCard,eventOperation,observedOperation,sameRevision,sourceKind,standardLimits,type CommChannel,type ObservationCheck, type ObservationHit, type WatchCheck, type WatchHit, type WatchVerdict } from '@flow/shared';
 import type { EventChannel, FlowEvents, WatchInput } from '@flow/shared';
 import type { Handlers } from './gateway';
 
@@ -101,12 +101,23 @@ export function watchService(db: Storage, account: WatchAccount, publish: Publis
     slot: () => observing.closing() ? undefined : queue.reserveMaintenance(),
     changed: () => publish('watches.changed', {}),
     hit(owner, hit) {
-      if (hit.creator === 'process') return waits.observed(owner, hit);
+      if (hit.creator === 'process') return void pass(owner, hit);
       if (owner !== account.owner()) return;
       publish('watch.hit', { watchId: hit.watchId, expired: hit.expired });
       observing.attention(hit);
     } });
   const { observer } = observations;
+  /** Whether nothing of what the hit says may leave this computer. Asked when it is used: the person may have changed it since. */
+  async function closed(owner: string, { kind, watchId }: Pick<ObservationHit, 'kind' | 'watchId'>) {
+    if (kind !== 'repository') return false;
+    try {
+      const { subject } = db.observations.get(owner, watchId);
+      return subject.kind !== 'repository' || await observing.reader.perimeter(subject);
+    } catch { return true; }
+  }
+  async function pass(owner: string, hit: ObservationHit) {
+    waits.observed(owner, shareable(hit, db.observations.get(owner, hit.watchId).subject, await closed(owner, hit)));
+  }
   const waits = replyWaits(db.runs, queue, engine, account.owner,
     () => logs.log('error', 'watch.cancel.failed', 'Не удалось завершить ожидание ответа'), db, observations.waits);
   replies = waits;
@@ -140,7 +151,7 @@ export function watchService(db: Storage, account: WatchAccount, publish: Publis
   const decide = watchDecisions(db, catalog, deploy, account.owner, start,visible,fresh);
   const changed = () => publish('watches.changed', {});
   const events = eventTools(engine, account.owner, db, changed, permitted);
-  const chat = observationTools({ db, observer, current: account.owner, wrote: account.wrote, readable: observing.readable, runnable,
+  const chat = observationTools({ db, observer, current: account.owner, wrote: account.wrote, readable: observing.readable, runnable, perimeter: observing.reader.perimeter,
     decided: (conversation, decision) => { account.decided(conversation, decision); }, changed });
   const handlers: Handlers = {
     'inbox.watchRequests': ({ generation }) => {
@@ -196,8 +207,12 @@ export function watchService(db: Storage, account: WatchAccount, publish: Publis
       const owner=user(generation);
       return db.notices.list(owner).filter(card=>!eventCard(card) || visible(owner,card.hit));
     },
-    'inbox.decideWatch': ({ generation, input }) => {
-      try { return decide(user(generation), input); }
+    'inbox.decideWatch': async ({ generation, input }) => {
+      try {
+        const owner = user(generation), { hit } = db.notices.get(owner, input.id);
+        const sealed = 'version' in hit && hit.action.kind === 'run' && await closed(owner, hit);
+        return decide(user(generation), input, sealed);
+      }
       finally { publish('watches.changed', {}); }
     },
     'watches.list': ({ generation }) => {

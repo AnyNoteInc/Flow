@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { appBundleId } from './computer.ts';
 import {
-  everyMinutes, observationFits, observationKinds, observationRule, observationSubject, observedFacts, readFailure, subjectLink, subjectText,
+  everyMinutes, observationFits, observationKinds, observationRule, observationSubject, observedFacts, readFailure, subjectLink, subjectText, usesLogin,
   type ObservationSubject,
 } from './observations.ts';
 import { credentialLiteral } from './sensitive.ts';
@@ -91,6 +91,8 @@ export type ObservationProgram = z.infer<typeof observationProgram>;
 export const observationToolChoice = z.strictObject({ server: z.string(), tool: z.string(), about: z.string().max(500), inputs: z.record(z.string(), z.unknown()) });
 export type ObservationToolChoice = z.infer<typeof observationToolChoice>;
 
+/** A file, a program or a page behind a sign-in: only the person may open it, so no chat reads it through an observation of theirs. */
+export const personalSubject = (subject: ObservationSubject) => subject.kind === 'path' || subject.kind === 'app' || usesLogin(subject);
 /** The most of a subject a card holds. */
 export const shownSubject = { text: 4300, link: 4096 };
 /** Whether a card can name the subject as a whole. What it cannot name is not observed: the person would not see what is read. */

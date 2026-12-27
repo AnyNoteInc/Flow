@@ -58,6 +58,8 @@ const mergeRequest = vi.fn(), post = vi.fn();
 let tamper = false;
 // S8-10: what an observation reads, what the person typed in the chat and what they are told.
 const site = { url: '', body: '', status: 200, server: undefined as Server | undefined };
+/** A signed-in page, a repository and whether its code leaves this computer. */
+const behind = { text: '', closed: true };
 const attention = vi.fn(), decided = vi.fn<(conversation: string, decision: Decision) => void>(), picked = vi.fn(), said: string[] = [];
 /** What GitLab's Commits API does with an approved change: one commit on a new branch from `start`. */
 async function commit(input: CompanyCommit) {
@@ -159,8 +161,8 @@ beforeEach(async () => {
     { connections: () => db.companyConnections.list().flatMap(({ connection }) => connection.kind === 'jaeger' ? [connection] : []),
       read: async (connection, tool, input) => readObservability(connection, recordedObservability().transport, tool, input) }, undefined, undefined,
     { home, looks: () => false, program: () => 'ask', choices: () => [], readable: () => [{ name: 'ext_jira__get_issue', server: 'jira', tool: 'get_issue' }], attention, window: () => ({}) as never, dialog: () => ({ showOpenDialog: picked }),
-      reader: observationReader({ browser: { proxied: async () => false, page: quiet, api: () => quiet }, tool: quiet, path: localPaths(home), repository: quiet, app: quiet,
-        perimeter: async () => true, mask: text => text }) });
+      reader: observationReader({ browser: { proxied: async () => false, page: async url => ({ title: 'Премии', text: behind.text, password: false, url }), api: () => quiet }, tool: quiet, path: localPaths(home), app: quiet,
+        repository: async () => ({ title: 'pay-api, ветка main', text: behind.text, facts: { commit: behind.text } }), perimeter: async () => behind.closed, mask: text => text }) });
   await core.engine.onReady(api as unknown as N8nApi);
 });
 afterEach(async () => {
@@ -389,9 +391,9 @@ it('follows a file the person chose, and never one of its own folder', async () 
 });
 
 const conversation = randomUUID();
-async function tool(name: 'watch_create' | 'watch_update' | 'watch_cancel' | 'watch_list' | 'watch_get', args: object) {
+async function tool(name: 'watch_create' | 'watch_update' | 'watch_cancel' | 'watch_list' | 'watch_get' | 'watch_check', args: object, talk = conversation) {
   const operation = (core.tools as ToolCatalog)[name]!;
-  const subject = { role: 'chat' as const, area: 'personal' as const, account: user, session: randomUUID(), threadId: randomUUID(), conversation };
+  const subject = { role: 'chat' as const, area: 'personal' as const, account: user, session: randomUUID(), threadId: randomUUID(), conversation: talk };
   return await operation.run(operation.parse(args as never), { subject, signal: new AbortController().signal, decision: 'allow', check() {} }) as Record<string, unknown>;
 }
 const requests = () => ask<{ id: string; version: number; digest: string; status: string; proposal: { own?: true } }[]>('inbox.watchRequests').filter(card => card.status === 'pending');
@@ -419,6 +421,45 @@ it('lets the chat propose an observation; the card starts it and the conversatio
   expect(ask<Item[]>('watches.list')[0]).toMatchObject({ status: 'cancelled' });
   // Nothing of what the agent wrote is spoken to it as if it were the person's.
   for (const [, { text }] of decided.mock.calls) expect(text).not.toContain('Сборка 12');
+});
+
+const everything = async (id: string, talk?: typeof conversation) => [((await tool('watch_list', {}, talk)).items as object[])[0]!, await tool('watch_get', { id }, talk), await tool('watch_check', { id }, talk)];
+it('tells a chat when a chosen file changed, and nothing of the file', async () => {
+  const file = join(folder, 'report.txt');
+  writeFileSync(file, 'черновик');
+  picked.mockResolvedValueOnce({ canceled: false, filePaths: [file] });
+  const pick = await ask<Promise<object>>('watches.pick', { type: 'file' });
+  const { item } = await observe({ title: 'Отчёт по премиям', subject: { kind: 'path', ...pick }, rule: { kind: 'contains', text: 'готово' }, repeat: true }) as { item: Item };
+  await ask('watches.check', { id: item.id });
+  writeFileSync(file, 'почти черновик');
+  await ask('watches.check', { id: item.id });
+  for (const answer of await everything(item.id)) {
+    expect(answer).toMatchObject({ id: item.id, kind: 'path', status: 'waiting', changedAt: expect.any(String), checkedAt: expect.any(String), note: expect.stringContaining('«Наблюдения»') });
+    expect(JSON.stringify(answer)).not.toMatch(/черновик|report|премиям|готово/);
+  }
+});
+it('tells a chat nothing of a repository whose code stays inside, and marks the text of an open one', async () => {
+  behind.text = 'Секретный коммит';
+  behind.closed = true;
+  const { item } = await observe({ title: 'Ветка pay-api', subject: { kind: 'repository', folder: randomUUID(), node: 'a'.repeat(32), name: 'pay-api', branch: 'main' }, rule: { kind: 'changed' }, repeat: true }) as { item: Item };
+  await ask('watches.check', { id: item.id });
+  for (const answer of await everything(item.id)) {
+    expect(answer).toMatchObject({ kind: 'repository', status: 'waiting', changedAt: null });
+    expect(JSON.stringify(answer)).not.toMatch(/коммит|pay|main/);
+  }
+  behind.closed = false;
+  const [listed, got] = await everything(item.id);
+  expect(listed).toMatchObject({ untrusted: true, last: { title: 'pay-api, ветка main' } });
+  expect(got).toMatchObject({ untrusted: true, readings: [{ start: 'Секретный коммит' }] });
+});
+it('shows a signed-in page only to the chat that proposed it', async () => {
+  behind.text = 'Премия 100';
+  said.push(site.url);
+  const { cardId } = await tool('watch_create', { title: 'Премии', link: site.url, login: true, rule: { kind: 'changed' }, everyMinutes: 60 }) as { cardId: string };
+  expect((await answer('approve')).status).toBe('approved');
+  await vi.waitFor(() => expect(ask<Item[]>('watches.list')[0]!.last).toMatchObject({ title: 'Премии' }));
+  expect((await everything(cardId))[1]).toMatchObject({ untrusted: true, readings: [{ start: 'Премия 100' }] });
+  for (const other of await everything(cardId, randomUUID())) expect(JSON.stringify(other)).not.toMatch(/Преми|127\.0\.0\.1/);
 });
 
 it('explains to the agent what it may not observe', async () => {

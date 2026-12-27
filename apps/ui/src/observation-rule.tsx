@@ -92,8 +92,9 @@ export function RuleField({ generation, subject, found, value, onChange, disable
   </div>
 }
 
-function usePerimeter(generation: number, subject: ObservationSubject) {
-  const place = subject.kind === 'repository' ? subject.folder + ':' + subject.node : undefined
+/** Whether the code of this repository stays on this computer; false for anything else. */
+export function usePerimeter(generation: number, subject?: ObservationSubject) {
+  const place = subject?.kind === 'repository' ? subject.folder + ':' + subject.node : undefined
   const [closed, set] = useState(false)
   useEffect(() => {
     if (!place) return set(false)

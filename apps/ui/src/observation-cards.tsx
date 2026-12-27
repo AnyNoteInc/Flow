@@ -34,7 +34,8 @@ export function ObservedHitCard({ item, generation, onResult }: { item: Observed
     <h2>{hit.title}</h2>
     {hit.summary.split('\n').filter(line => line !== hit.title).map((line, index) => <p key={index}>{line}</p>)}
     {hit.kind === 'removed' ? <p>{hit.shown}</p> : <ObservedAddress kind={hit.kind} shown={hit.shown} link={hit.link} />}
-    {hit.action.kind === 'run' && <p>Запустить процесс «{hit.action.id}», версия {hit.action.version.revision}? Он получит название наблюдения и прочитанные факты.</p>}
+    {hit.action.kind === 'run' && <p>Запустить процесс «{hit.action.id}», версия {hit.action.version.revision}? {hit.kind === 'repository' ?
+      'Он получит название наблюдения и прочитанные факты. Если код репозитория не покидает компьютер, процесс узнает только, что изменение было.' : 'Он получит название наблюдения и прочитанные факты.'}</p>}
     {item.status !== 'pending' && <p>{outcome[item.status]}</p>}
     {error && <p role="alert">Состояние изменилось. Проверьте актуальную карточку.</p>}
     <footer>
@@ -71,7 +72,7 @@ export function ObservedProposalCard({ generation, item, operation, onResult }: 
     <ObservedAddress kind={input.subject.kind} shown={subjectText(input.subject)} link={subjectLink(input.subject)} />
     <p>Когда сообщить: {whenText(input.rule)}{input.repeat && ', каждый раз'}.</p>
     <p>Читать {paceText(input.everyMinutes)}{input.expiresAt ? ', до ' + shortDate(input.expiresAt) : ''}.</p>
-    {usesLogin(input.subject) && <p>«Поток» откроет адрес с вашим входом, только для чтения.</p>}
+    {operation.op !== 'cancel' && usesLogin(input.subject) && <p>При каждой проверке «Поток» откроет этот адрес с вашим входом. Прочитанное сможет увидеть и чат, который это предложил.</p>}
     {input.rule.kind === 'words' && <p>После каждого изменения прочитанный текст получит Codex.</p>}
     {input.action.kind === 'run' && <p>На карточке предложить процесс «{input.action.id}», версия {input.action.version.revision}.</p>}
     {error && <p role="alert">Не удалось применить решение. Обновите карточку.</p>}

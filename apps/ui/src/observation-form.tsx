@@ -4,7 +4,7 @@ import {
   observationInput, observationPace, observationTitle, subjectText, type ObservationAction, type ObservationRule, type ObservationSubject, type ObservationView,
 } from '@flow/shared'
 import { SubjectField, type FoundSubject } from './observation-subject'
-import { PaceField, RuleField, useWatchLimits } from './observation-rule'
+import { PaceField, RuleField, usePerimeter, useWatchLimits } from './observation-rule'
 import { observedKinds, refusalText, shortDate } from './observation-text'
 
 type Run = Extract<ObservationAction, { kind: 'run' }> & { name: string }
@@ -53,6 +53,7 @@ export function ObservationForm({ generation, item, done, cancel }: {
   const [saving, save] = useState(false)
   const processes = useProcesses()
   const limits = useWatchLimits()
+  const closed = usePerimeter(generation, subject)
   const saved = useRef(false)
   const kept = useRef({ subject, rule })
   kept.current = { subject, rule }
@@ -105,7 +106,8 @@ export function ObservationForm({ generation, item, done, cancel }: {
         </Select>
         {term === 'date' && <Field type="date" aria-label="Последний день" value={day} min={localDay(Date.now())} onChange={event => setDay(event.target.value)} />}
       </Row>
-      <Row label="Что сделать" hint={target ? 'Процесс начнётся, когда вы разрешите запуск на карточке.' : undefined}>
+      <Row label="Что сделать" hint={target ? 'Процесс начнётся, когда вы разрешите запуск на карточке.' +
+        (closed ? ' Код этого репозитория не покидает компьютер, поэтому процесс узнает только, что изменение было.' : '') : undefined}>
         <Select aria-label="Что сделать" value={target} onChange={setTarget}>
           <Option value="">Показать карточку</Option>
           {processes.map(row => <Option key={row.id} value={row.id}>Предложить процесс «{row.name}»</Option>)}
