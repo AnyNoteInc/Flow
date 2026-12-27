@@ -2,12 +2,12 @@ import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
   observationDefinition, observationHit, observationPlace, observationReading, observationTrouble, observationView, observedFacts, runId, subjectLink,
-  subjectText, watchOwner, type ExecutionMode, type ObservationDefinition, type ObservationHit, type ObservationPlace, type ObservationReading,
+  shownSubject, subjectText, watchOwner, type ExecutionMode, type ObservationDefinition, type ObservationHit, type ObservationPlace, type ObservationReading,
   type ObservationTrouble, type ObservationView, type ObservedFacts, type Reading, type WatchRef,
 } from '@flow/shared';
 
 type Row = {
-  owner: string; definition: string; updated_at: number | null; next_at: number | null; failures: number | null; error: string | null;
+  id: string; owner: string; definition: string; updated_at: number | null; next_at: number | null; failures: number | null; error: string | null;
   holds: number | null; cursor: string | null; position: number | null; fingerprint: string | null;
 };
 interface Kept { id: string; seq: number; at: number; fingerprint: string; title: string; facts: string; text: string | null; outcome: string }
@@ -23,7 +23,7 @@ export interface ObservationQuestion { owner: string; item: ObservationDefinitio
 export interface Judgement { outcome: 'base' | 'same' | 'changed' | 'match' | 'ask'; fingerprint: string; holds: boolean | null; summary: string }
 export type FoundHit = { owner: string; hit: ObservationHit };
 
-const select = `SELECT w.owner,w.definition,s.updated_at,s.next_at,s.failures,s.error,s.holds,s.cursor,s.position,s.fingerprint
+const select = `SELECT w.id,w.owner,w.definition,s.updated_at,s.next_at,s.failures,s.error,s.holds,s.cursor,s.position,s.fingerprint
   FROM watches w LEFT JOIN runtime.watch_state s ON w.id=s.watch_id
   WHERE w.mode=? AND json_extract(w.definition,'$.version')=2`;
 const waiting = ` AND json_extract(w.definition,'$.status')='waiting'`;
@@ -124,15 +124,18 @@ export function observationStore(db: Database.Database, mode: ExecutionMode, not
   function finish(found: Omit<ObservationWork, 'before'>, now: number, reason: { reading?: Pick<Kept, 'id'> & { facts: ObservedFacts }; trouble?: ObservationTrouble; summary: string }) {
     const { item, place, owner } = found, { reading, trouble } = reason;
     const expired = !reading && !trouble;
+    // An address longer than a card holds comes from an earlier version: it is cut, and a cut address is no link.
     const link = subjectLink(item.subject);
     const hit = observationHit.parse({
       version: 2, id: randomUUID(), watchId: item.id, revision: item.revision, ...(!expired && { eventId: reading?.id ?? randomUUID() }), runId: item.runId,
-      kind: item.subject.kind, title: item.title, shown: subjectText(item.subject), link, creator: item.creator, expired, trouble,
+      kind: item.subject.kind, title: item.title, shown: subjectText(item.subject).slice(0, shownSubject.text),
+      ...(link && link.length <= shownSubject.link && { link }), creator: item.creator, expired, trouble,
       at: new Date(now).toISOString(), action: reading ? item.action : { kind: 'notify' }, summary: reason.summary, facts: reading?.facts,
     });
-    // One card at a time: while the last one is not read, what happens next is only a reading.
-    const quiet = item.creator !== 'process' && openCards(item.id, false).length > 0;
-    if (expired || (reading && !item.repeat)) write({ ...item, status: expired ? 'expired' : 'triggered', revision: item.revision + 1 }, place);
+    const ends = expired || (!!reading && !item.repeat);
+    // One card at a time: while the last one is not read, what happens next is only a reading. The end is always told.
+    const quiet = !ends && item.creator !== 'process' && openCards(item.id, false).length > 0;
+    if (ends) write({ ...item, status: expired ? 'expired' : 'triggered', revision: item.revision + 1 }, place);
     audit(item.creator, expired ? 'expired' : trouble ? 'trouble' : 'triggered', item.id, now, [item.subject.kind, item.revision]);
     if (quiet) return undefined;
     // A waiting process consumes its own receipt; nobody has to read a card about it.
@@ -143,14 +146,29 @@ export function observationStore(db: Database.Database, mode: ExecutionMode, not
     return { owner, hit };
   }
   function expire(now: number): FoundHit[] {
-    return db.transaction(() => db.prepare<[string, number], Row>(select + waiting + ' AND w.expires_at<=?').all(mode, now).flatMap(row => {
-      const found = work(row);
-      return found && finish(found, now, { summary: 'Срок наблюдения истёк, условие не выполнилось.' }) || [];
-    })).immediate();
+    return db.prepare<[string, number], Row>(select + waiting + ' AND w.expires_at<=?').all(mode, now).flatMap(row => {
+      try {
+        const found = work(row);
+        if (found) return db.transaction(() => finish(found, now, { summary: 'Срок наблюдения истёк, условие не выполнилось.' })).immediate() ?? [];
+      } catch { /* It ends without a card: the others must not wait for it. */ }
+      db.prepare("UPDATE watches SET definition=json_set(definition,'$.status','expired') WHERE id=?").run(row.id);
+      return [];
+    });
   }
   function due(owner: string, now: number): ObservationWork[] {
     return db.prepare<[string, string, number, number], Row>(select + waiting + ' AND w.owner=? AND s.next_at<=? AND w.expires_at>? ORDER BY s.next_at')
-      .all(mode, watchOwner.parse(owner), now, now).flatMap(row => complete(row) ?? []);
+      .all(mode, watchOwner.parse(owner), now, now).flatMap(row => {
+        const found = complete(row);
+        // Nothing here can read it, so it is not the next thing to do either.
+        if (!found) db.prepare('UPDATE runtime.watch_state SET next_at=NULL WHERE watch_id=?').run(row.id);
+        return found ?? [];
+      });
+  }
+  /** A clock that was moved back leaves the next reading far ahead. A wait after failures is longer than the interval on purpose. */
+  function rewind(now: number) {
+    db.prepare(`UPDATE runtime.watch_state SET next_at=? + minutes * 60000 FROM (SELECT w.id AS id,json_extract(w.definition,'$.everyMinutes') AS minutes
+      FROM watches w WHERE w.mode=? AND json_extract(w.definition,'$.version')=2` + waiting + `) AS mine
+      WHERE watch_id=mine.id AND next_at>? + minutes * 60000 AND (error IS NULL OR updated_at>?)`).run(now, mode, now, now);
   }
   function complete(row: Row): ObservationWork | undefined {
     const found = work(row);
@@ -273,7 +291,7 @@ export function observationStore(db: Database.Database, mode: ExecutionMode, not
         const found = work(row);
         if (!found) {
           // Written by a newer version or damaged: nothing here can read it, so nothing waits for it.
-          db.prepare("UPDATE watches SET definition=json_set(definition,'$.status','cancelled') WHERE id=json_extract(?,'$.id')").run(row.definition);
+          db.prepare("UPDATE watches SET definition=json_set(definition,'$.status','cancelled') WHERE id=?").run(row.id);
           continue;
         }
         const { item, place } = found, saved = receipts.get(item.id);
@@ -343,7 +361,7 @@ export function observationStore(db: Database.Database, mode: ExecutionMode, not
     return Number(db.prepare(`SELECT count(*) FROM runtime.inbox_items i JOIN runtime.watch_hits h ON h.id=i.id JOIN watches w ON w.id=h.watch_id
       WHERE i.mode=? AND w.mode=i.mode AND w.owner=? AND i.status IN ('pending','applying') AND json_extract(h.receipt,'$.version')=2`).pluck().get(mode, watchOwner.parse(owner)));
   }
-  return { create, revise, get, has, list, one, due, next, postpone, unchanged, record, failed, readings, question, spend, outOfBudget, answer, unanswered,
+  return { create, revise, get, has, list, one, due, next, rewind, postpone, unchanged, record, failed, readings, question, spend, outOfBudget, answer, unanswered,
     expire, restore, retire, pending, pick, picked };
 }
 export type ObservationStore = ReturnType<typeof observationStore>;

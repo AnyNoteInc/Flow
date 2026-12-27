@@ -49,7 +49,8 @@ export function watchService(db: Storage, account: WatchAccount, publish: Publis
   const live = db.runs.mode !== 'replay';
   const available = (item: WatchInput) => !live && recorded(item);
   // Before anything is scheduled: what followed the former connections would wait in vain.
-  const retired = live ? db.observations.retire(Date.now()) : [];
+  let retired: ReturnType<typeof db.observations.retire> = [];
+  try { if (live) retired = db.observations.retire(Date.now()); } catch { logs.log('error', 'watch.retire.failed', 'Не удалось закрыть старые наблюдения'); }
   function user(generation: number) {
     const owner = account.owner(generation);
     if (!owner) throw new Error('Session changed');

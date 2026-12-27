@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { FoundHit, ObservationStore, ObservationWork } from '@flow/db';
 import {
-  observationCheck, observationDefinition, observationInput, observationPatch, observationPlace, plainText, withoutCode, type FailedReading, type ObservationCheck, type ObservationDefinition,
+  fitsCard, observationCheck, observationDefinition, observationInput, observationPatch, observationPlace, plainText, withoutCode, type FailedReading, type ObservationCheck, type ObservationDefinition,
   type ObservationHit, type ObservationInput, type ObservationPatch, type ObservationPlace, type ObservationProbe, type ObservationRule, type ObservationSubject,
   type ObservationTrouble, type ObservationView, type Reading, type WatchRef, type WatchVerdict,
 } from '@flow/shared';
@@ -10,7 +10,7 @@ import { fingerprint, holdsNow, judge, numberOf, summary } from './rules.js';
 
 // S8-10: when each observation is read, what comes of it and when Codex is asked. The reading itself, the model and the
 // clock belong to the caller, so this file does no input or output of its own.
-const day = 86_400_000, longest = 6 * 3_600_000, trialLife = 5 * 60_000;
+const minute = 60_000, day = 86_400_000, longest = 6 * 3_600_000, trialLife = 5 * minute;
 export type ReadTarget = Pick<ObservationWork, 'owner' | 'place' | 'tag'> & { subject: ObservationSubject; rule?: ObservationRule };
 export type ReadResult = Reading | 'same' | FailedReading;
 export interface ObserverOptions {
@@ -28,7 +28,7 @@ export interface ObserverOptions {
   /** Between the two trial readings of the form. */
   pause?: (ms: number, signal: AbortSignal) => Promise<void>;
 }
-export type Refused = 'limit' | 'late' | 'secret' | 'words' | 'stale';
+export type Refused = 'long' | 'limit' | 'late' | 'secret' | 'words' | 'stale';
 const lanes = { web: 4, tool: 2, login: 1, app: 1, local: 2 };
 const laneOf = (subject: ObservationSubject): keyof typeof lanes => subject.kind === 'page' ? subject.login ? 'login' : 'web' :
   subject.kind === 'tool' || subject.kind === 'app' ? subject.kind : subject.kind === 'path' || subject.kind === 'repository' ? 'local' : 'web';
@@ -52,6 +52,9 @@ export function createObserver(options: ObserverOptions) {
   let timer: NodeJS.Timeout | undefined, closed = false, asleep = false;
   let asking: { id: string; abort: AbortController; work: Promise<void> } | undefined, askAgain = 0;
   const attempts = new Map<string, number>();
+  /** Observations whose next reading could not be written down, until when they rest. */
+  const held = new Map<string, number>();
+  let stuck = false;
   // What the form read last. A condition the person is still typing is tried on it, not on the server again.
   let trial: { owner: string; subject: ObservationSubject; reading: Reading; restless: boolean; at: number } | undefined;
 
@@ -62,16 +65,22 @@ export function createObserver(options: ObserverOptions) {
     clearTimeout(timer);
     if (closed || asleep) return;
     const owner = options.current(), time = now();
-    let next = store.next(owner);
+    let next = safely(() => store.next(owner)) ?? (stuck ? time + minute : undefined);
     if (askAgain) next = Math.min(next ?? askAgain, askAgain);
     if (next === undefined) return;
     // What is due but waits for a free lane is taken up when a reading ends.
-    timer = setTimeout(() => { try { tick(); } catch { options.failed(); } }, Math.min(day, Math.max(active.size ? 1000 : 1, next - time)));
+    timer = setTimeout(tick, Math.min(day, next > time ? next - time : active.size ? 1000 : stuck || held.size ? minute : 1));
     timer.unref();
+  }
+  /** The store may fail for a while, or for one row for good. Neither stops the application, the clock or the other observations. */
+  function safely<T>(work: () => T): T | undefined {
+    try { return work(); } catch { stuck = true; options.failed(); return undefined; }
   }
   function tick() {
     if (closed || asleep) return;
-    const ended = store.expire(now());
+    stuck = false;
+    safely(() => { store.rewind(now()); });
+    const ended = safely(() => store.expire(now())) ?? [];
     for (const { hit } of ended) drop(hit.watchId);
     emit(ended);
     pump();
@@ -84,16 +93,25 @@ export function createObserver(options: ObserverOptions) {
   function pump() {
     const owner = options.current();
     if (closed || asleep || !owner) return;
-    for (const item of store.due(owner, now())) {
-      const lane = laneOf(item.item.subject);
+    const time = now();
+    for (const item of safely(() => store.due(owner, time)) ?? []) {
+      const lane = laneOf(item.item.subject), until = held.get(item.item.id) ?? 0;
+      if (time < until && until - time <= day) continue;
+      held.delete(item.item.id);
       if (active.has(item.item.id) || [...active.values()].filter(entry => entry.lane === lane).length >= lanes[lane]) continue;
       start(item);
     }
-    ask();
+    safely(ask);
   }
   function start(item: ObservationWork) {
     const id = item.item.id, abort = new AbortController();
-    const work = perform(item, abort.signal).catch(() => { if (!abort.signal.aborted) options.failed(); }).finally(() => {
+    const work = perform(item, abort.signal).catch(() => {
+      if (abort.signal.aborted) return;
+      options.failed();
+      // What came of the reading could not be saved: not at once again, whether or not the store can say so.
+      const until = now() + item.item.everyMinutes * minute;
+      try { store.postpone(id, until); } catch { held.set(id, until); }
+    }).finally(() => {
       active.delete(id);
       if (!closed) { pump(); schedule(); }
     });
@@ -101,14 +119,14 @@ export function createObserver(options: ObserverOptions) {
     return work;
   }
   async function perform({ owner, item, place, tag, before, failures }: ObservationWork, signal: AbortSignal) {
-    const every = item.everyMinutes * 60_000;
+    const every = item.everyMinutes * minute;
     let result: ReadResult;
     try { result = await options.read({ owner, subject: item.subject, rule: item.rule, place, ...(before && tag && { tag }) }, signal); }
     catch { result = { failed: 'offline' }; }
     if (closed || signal.aborted || options.current() !== owner) return;
     const time = now();
     const trouble = (reason: ObservationTrouble, retryAfter?: number) => {
-      const late = retryAfter ? Math.max(60_000, retryAfter * 1000) : Math.max(every, Math.min(longest, every * 2 ** Math.min(failures + 1, 20)));
+      const late = retryAfter ? Math.max(minute, retryAfter * 1000) : Math.max(every, Math.min(longest, every * 2 ** Math.min(failures + 1, 20)));
       const hit = store.failed(owner, item, reason, time + late, time, troubleText[reason]);
       emit(hit ? [hit] : []);
       notify(owner);
@@ -127,6 +145,7 @@ export function createObserver(options: ObserverOptions) {
   // Codex is asked about one change at a time, and only within the day's budget.
   function ask() {
     const owner = options.current(), time = now();
+    if (askAgain - time > day) askAgain = 0;
     if (asking || closed || asleep || !owner || time < askAgain) return;
     askAgain = 0;
     const { semantic, checks } = options.limits(), date = today(time);
@@ -135,8 +154,10 @@ export function createObserver(options: ObserverOptions) {
     const tomorrow = () => { const next = new Date(time); next.setHours(24, 0, 5, 0); return next.getTime(); };
     if (!question) { store.outOfBudget(owner); return; }
     const release = options.slot?.();
-    if (options.slot && !release) { askAgain = time + 60_000; return; }
-    if (!store.spend(question.item.id, date, each, total)) {
+    if (options.slot && !release) { askAgain = time + minute; return; }
+    let paid: boolean;
+    try { paid = store.spend(question.item.id, date, each, total); } catch (error) { release?.(); throw error; }
+    if (!paid) {
       release?.();
       store.outOfBudget(owner);
       askAgain = tomorrow();
@@ -160,15 +181,15 @@ export function createObserver(options: ObserverOptions) {
       // Codex may be busy or offline for a while; a change is not given up at the first silence.
       const tried = (attempts.get(key) ?? 0) + 1;
       attempts.set(key, tried);
-      askAgain = now() + 10 * 60_000;
+      askAgain = now() + 10 * minute;
       if (tried < 3) return;
       attempts.delete(key);
-      store.unanswered(owner, question);
+      safely(() => { store.unanswered(owner, question); });
       notify(owner);
     }).finally(() => {
       release?.();
       asking = undefined;
-      if (!closed) { ask(); schedule(); }
+      if (!closed) { safely(ask); schedule(); }
     });
     asking = { id: item.id, abort, work };
   }
@@ -177,18 +198,19 @@ export function createObserver(options: ObserverOptions) {
   function catchUp() {
     const owner = options.current();
     if (closed || asleep || !owner) return;
-    const time = now(), late = store.due(owner, time);
-    if (late.length > 4) late.forEach(({ item }, index) => { if (index >= 4) store.postpone(item.id, time + Math.floor(index * 60_000 / late.length)); });
+    const time = now(), late = safely(() => store.due(owner, time)) ?? [];
+    if (late.length > 4) late.forEach(({ item }, index) => { if (index >= 4) safely(() => { store.postpone(item.id, time + Math.floor(index * minute / late.length)); }); });
     tick();
   }
   function refused(item: ObservationInput | ObservationDefinition): Refused | undefined {
+    if (!fitsCard(item.subject)) return 'long';
     // «state» of a list in GitLab or GitHub is no secret of a sign-in, though the redactor takes it for one in an address.
     if (options.sensitive(JSON.stringify(item).replace(/[?&]state=[a-z]+/g, ' '))) return 'secret';
     return item.rule.kind === 'words' && !options.limits().semantic ? 'words' : undefined;
   }
   function checkAlive() { if (closed) throw new Error('Observer closed'); }
 
-  store.restore(now());
+  safely(() => { store.restore(now()); });
   catchUp();
   return {
     has: store.has, get: store.get, list: store.list, readings: store.readings,

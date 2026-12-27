@@ -150,3 +150,19 @@ it('starts a process from the card once, by the hit of the reading', async () =>
   expect(() => db.notices.list(other)).not.toThrow();
   expect(db.notices.list(other)).toEqual([]);
 });
+
+it('ends what nobody can read any more and goes on with the rest', async () => {
+  let db = await open();
+  const made = (patch?: Partial<ObservationDefinition>) => db.observations.create(owner, definition(patch), {}, 100, at)!;
+  const [strange, damaged, late, good] = [made(), made(), made(), made({ expiresAt: new Date(at + 10 * 86_400_000).toISOString() })];
+  raw('flow.db', flow => {
+    flow.prepare("UPDATE watches SET definition=json_set(definition,'$.subject.kind','future') WHERE id IN (?,?)").run(strange.id, damaged.id);
+    flow.prepare('UPDATE watches SET expires_at=? WHERE id=?').run(at + 10 * 86_400_000, damaged.id);
+  });
+  db = await open();
+  expect(db.observations.expire(at + 86_400_000).map(({ hit }) => hit.watchId)).toEqual([late.id]);
+  // Neither of the two is the next thing to do any more.
+  expect(db.observations.due(owner, at + 86_400_000).map(work => work.item.id)).toEqual([good.id]);
+  db.observations.postpone(good.id, at + 2 * 86_400_000);
+  expect(db.observations.next(owner)).toBe(at + 2 * 86_400_000);
+});

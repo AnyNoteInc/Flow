@@ -1,6 +1,7 @@
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { openStorage, type Storage } from '@flow/db';
 import type { ObservationHit, ObservationInput, ObservationView, Reading } from '@flow/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,10 +17,10 @@ let home: string, db: Storage, observer: Observer, instant: number, current: str
 let limits: ReturnType<ObserverOptions['limits']>;
 const read = vi.fn<ObserverOptions['read']>(), check = vi.fn<ObserverOptions['check']>(), hits: ObservationHit[] = [];
 const migrations = join(import.meta.dirname, '../../db/migrations');
-function boot() {
+function boot(store = db.observations, failed: () => void = () => { throw new Error('Unexpected failure'); }) {
   observer = createObserver({
-    store: db.observations, limits: () => limits, current: () => current, read, check, now: () => instant, pause: async () => undefined,
-    sensitive: text => text.includes('private-sample'), notify: (_, hit) => { if (hit) hits.push(hit); }, failed: () => { throw new Error('Unexpected failure'); },
+    store, limits: () => limits, current: () => current, read, check, now: () => instant, pause: async () => undefined,
+    sensitive: text => text.includes('private-sample'), notify: (_, hit) => { if (hit) hits.push(hit); }, failed,
   });
 }
 beforeEach(async () => {
@@ -315,4 +316,97 @@ it('shows the form what it found without keeping it', async () => {
   read.mockResolvedValue(page('private-sample'));
   expect(await observer.probe({ owner: first, place: {}, subject }, signal)).toEqual({ ok: false, reason: 'check' });
   expect(observer.list(first)).toEqual([]);
+});
+
+describe('one broken observation', () => {
+  // As Grafana writes a link: four variables of 190 letters each become an address longer than a card holds.
+  const wide = Object.fromEntries(['team', 'service', 'region', 'stand'].map(name => [name, ['Ж'.repeat(190)]]));
+  const chart = { kind: 'grafana' as const, origin: 'https://grafana.example', dashboard: 'shop', panel: 2, variables: wide, login: false };
+  const raw = (text: string, ...values: (string | number)[]) => {
+    const file = new DatabaseSync(join(home, 'flow.db'));
+    try { file.prepare(text).run(...values); } finally { file.close(); }
+  };
+  it('is refused when a card could not show its address', () => {
+    expect(observer.create(first, input({ subject: chart }), user)).toBe('long');
+    expect(observer.list(first)).toEqual([]);
+  });
+  it('is told and ends when an earlier version kept such an address', async () => {
+    const { id } = make({ rule: { kind: 'changed' } }), old = make({ title: 'Срок' });
+    await observer.idle();
+    raw("UPDATE watches SET definition=json_set(definition,'$.subject',json(?)) WHERE id IN (?,?)", JSON.stringify(chart), id, old.id);
+    await pass(15, page('другое'));
+    expect(hits).toMatchObject([{ watchId: id, expired: false }]);
+    expect(hits[0]!.shown.length).toBeLessThanOrEqual(4300);
+    expect(hits[0]!.link).toBeUndefined();
+    instant += 15 * 24 * 60 * minute;
+    observer.tick();
+    expect(hits[1]).toMatchObject({ watchId: old.id, expired: true });
+  });
+  it('is put off by its interval when it cannot be saved, and the others go on', async () => {
+    await observer.close();
+    const failed = vi.fn(), store = { ...db.observations };
+    let broken = '';
+    store.record = (owner, ref, ...rest) => { if (ref.id === broken) throw new Error('No space'); return db.observations.record(owner, ref, ...rest); };
+    boot(store, failed);
+    const bad = make({ rule: { kind: 'changed' }, repeat: true });
+    broken = bad.id;
+    make({ rule: { kind: 'changed' }, title: 'Вторая' });
+    await observer.idle();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(failed).toHaveBeenCalledTimes(1);
+    expect(state(bad).nextAt).toBe(new Date(start + 15 * minute).toISOString());
+    await pass(15, page('другое'));
+    expect(hits).toMatchObject([{ title: 'Вторая' }]);
+  });
+  it('is not read in a circle when nothing at all can be saved', async () => {
+    await observer.close();
+    const failed = vi.fn(), no = () => { throw new Error('No space'); };
+    boot({ ...db.observations, record: no, postpone: no }, failed);
+    make();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(read).toHaveBeenCalledTimes(1);
+    await pass(15);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+  it('never stops the start, the terms of others or the clock', async () => {
+    const [strange, late, good] = [make({ title: 'Чужая' }), make({ title: 'Поздняя' }), make({ title: 'Хорошая', rule: { kind: 'changed' } })];
+    await observer.idle();
+    await observer.close();
+    raw("UPDATE watches SET definition=json_set(definition,'$.subject.kind','future') WHERE id=?", strange.id);
+    raw("UPDATE watches SET definition=json_set(definition,'$.expiresAt',?),expires_at=? WHERE id=?", new Date(start + minute).toISOString(), start + minute, late.id);
+    const failed = vi.fn(), next = vi.fn(db.observations.next), no = () => { throw new Error('Damaged'); };
+    boot({ ...db.observations, next, restore: no, expire: no }, failed);
+    expect(failed).toHaveBeenCalled();
+    instant += 2 * minute;
+    observer.tick();
+    next.mockClear();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(next.mock.calls.length).toBeLessThan(3);
+    await pass(15, page('другое'));
+    expect(hits).toMatchObject([{ watchId: good.id }]);
+  });
+});
+
+it('reads again within one interval when the clock is moved back', async () => {
+  const item = make();
+  await observer.idle();
+  instant -= 30 * 24 * 60 * minute;
+  await pass(0);
+  expect(state(item).nextAt).toBe(new Date(instant + 15 * minute).toISOString());
+  await pass(15);
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it('tells the end even while the last card is not read', async () => {
+  const item = make({ rule: { kind: 'changed' }, repeat: true });
+  await observer.idle();
+  await pass(15, page('раз'));
+  await pass(15, page('два'));
+  expect(hits).toHaveLength(1);
+  instant += 15 * 24 * 60 * minute;
+  observer.tick();
+  expect(hits.map(hit => hit.expired)).toEqual([false, true]);
+  expect(state(item).status).toBe('expired');
+  expect(cards()).toHaveLength(2);
 });

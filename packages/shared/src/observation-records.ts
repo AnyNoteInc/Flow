@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { appBundleId } from './computer.ts';
 import {
-  everyMinutes, observationFits, observationKinds, observationRule, observationSubject, observedFacts, readFailure,
+  everyMinutes, observationFits, observationKinds, observationRule, observationSubject, observedFacts, readFailure, subjectLink, subjectText,
+  type ObservationSubject,
 } from './observations.ts';
 import { credentialLiteral } from './sensitive.ts';
 import { externalToolName } from './tools.ts';
@@ -65,7 +66,7 @@ export const observationProbe = z.discriminatedUnion('ok', [
   z.strictObject({ ok: z.literal(false), reason: observationTrouble }),
 ]);
 export type ObservationProbe = z.infer<typeof observationProbe>;
-export const observationRefusal = z.enum([...observationTrouble.options, 'limit', 'late', 'stale', 'pick', 'perimeter', 'secret', 'words', 'protected']);
+export const observationRefusal = z.enum([...observationTrouble.options, 'long', 'limit', 'late', 'stale', 'pick', 'perimeter', 'secret', 'words', 'protected']);
 export type ObservationRefusal = z.infer<typeof observationRefusal>;
 export const observationResult = z.discriminatedUnion('ok', [
   z.strictObject({ ok: z.literal(true), item: observationView }),
@@ -90,12 +91,16 @@ export type ObservationProgram = z.infer<typeof observationProgram>;
 export const observationToolChoice = z.strictObject({ server: z.string(), tool: z.string(), about: z.string().max(500), inputs: z.record(z.string(), z.unknown()) });
 export type ObservationToolChoice = z.infer<typeof observationToolChoice>;
 
+/** The most of a subject a card holds. */
+export const shownSubject = { text: 4300, link: 4096 };
+/** Whether a card can name the subject as a whole. What it cannot name is not observed: the person would not see what is read. */
+export const fitsCard = (subject: ObservationSubject) => subjectText(subject).length <= shownSubject.text && (subjectLink(subject)?.length ?? 0) <= shownSubject.link;
 /** What the person is told: the condition was met, the time ran out, or the thing cannot be read any more. */
 export const observationHit = z.strictObject({
   version: z.literal(2), id: z.uuid(), watchId: z.uuid(), revision, eventId: z.uuid().optional(), runId: z.uuid().optional(),
   /** `removed`: observations of the former connections, closed at the start of this version. */
   kind: z.enum([...observationKinds, 'removed']),
-  title: observationTitle, shown: z.string().min(1).max(4300), link: z.string().max(4096).optional(),
+  title: observationTitle, shown: z.string().min(1).max(shownSubject.text), link: z.string().max(shownSubject.link).optional(),
   creator, expired: z.boolean(), trouble: observationTrouble.optional(), at: time, action: observationAction,
   summary: z.string().min(1).max(500).refine(text => !credentialLiteral(text)), facts: observedFacts.optional(),
 }).refine(hit => hit.expired === !hit.eventId && (hit.action.kind === 'notify' || !(hit.expired || hit.trouble)));
