@@ -7,6 +7,7 @@ import { becomes } from './support/becomes.mjs';
 import { companyPackage } from './support/company-package.mjs';
 import { launchCompany } from './support/launch.mjs';
 import { openTab } from './support/navigate.mjs';
+import { approveNotes, publishNotes } from './support/publish-notes.mjs';
 import { choose } from './support/select.mjs';
 
 // S8-05: the settings as the released application shows them. Its core has fewer services than the training profile of
@@ -100,7 +101,7 @@ test('outside the training profile the settings show only what works, and old li
 });
 
 // S8-13: the same settings, moved to a file and back, a term for the history, a copy restored and the state reset.
-test('outside the training profile settings are exported and imported, copies are restored and the state is reset', { timeout: 240_000 }, async () => {
+test('outside the training profile settings are exported and imported, copies are restored and the state is reset', { timeout: 360_000 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-livedata-'));
   const file = join(home, 'flow.export.toml');
   let desktop, page, form;
@@ -152,7 +153,14 @@ test('outside the training profile settings are exported and imported, copies ar
     await open();
     assert.equal(await theme(), 'light');
 
-    await page.evaluate(() => window.flow.chat.state('main'));
+    const ready = async () => {
+      await page.getByRole('link', { name: 'Процессы', exact: true }).click();
+      await page.locator('.engine-panel [data-state=ready]').waitFor({ timeout: 80_000 });
+    };
+    await ready();
+    const { target } = await publishNotes(page, 'plain-notes');
+    await page.getByRole('link', { name: 'Настройки', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Группы настроек' }).getByRole('button', { name: 'Данные и журналы', exact: true }).click();
     await desktop.evaluate(() => { globalThis.answer = 0; });
     await press('Сбросить состояние');
     await form.getByText('Сброс отменён').waitFor();
@@ -164,11 +172,17 @@ test('outside the training profile settings are exported and imported, copies ar
     await exit;
     await assert.rejects(access(join(home, 'state/runs/marker')), { code: 'ENOENT' });
     await access(file);
-    // The application starts again on a new state with the same settings, and its engine works.
+    // The application starts again on a new state with the same settings. Its process waits for a new publication: an earlier approval never works again.
     await open();
     assert.equal(await page.evaluate(async () => (await window.flow.settings.storage()).runRetentionDays), 90);
-    await page.getByRole('link', { name: 'Процессы', exact: true }).click();
-    await page.locator('.engine-panel [data-state=ready]').waitFor({ timeout: 80_000 });
+    await ready();
+    await becomes(page, async ({ id }) => (await window.flow.workflows.get(id)).deployment === 'blocked', target);
+    await assert.rejects(page.evaluate(({ id, version }) => window.flow.runs.start({ workflowId: id, version }), target));
+    await page.locator('a[href*="workflow=plain-notes"]').click();
+    await page.getByText('Подтверждение устарело. Нужна повторная проверка.').waitFor();
+    await approveNotes(page, target);
+    const { runId } = await page.evaluate(({ id, version }) => window.flow.runs.start({ workflowId: id, version }), target);
+    await becomes(page, async id => (await window.flow.runs.get(id)).status === 'completed', runId, { timeout: 60_000 });
   } finally {
     await desktop?.close().catch(() => {});
     await rm(home, { recursive: true, force: true, maxRetries: 3 });

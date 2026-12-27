@@ -310,6 +310,23 @@ it('repairs the history if the index survived a cross-WAL interruption', async (
 });
 
 
+it('asks for a new publication after the state was reset, and never starts the process by itself', async () => {
+  service.decide(pending());
+  const { api, create } = setupEngine(), first = create();
+  await first.connect(api);
+  expect(first.state(id)).toBe('ready');
+  await first.close();
+  db.close();
+  for (const name of ['runtime.db', 'runtime.db-wal', 'runtime.db-shm']) rmSync(join(home, 'state', name), { force: true });
+  db = await openStorage(home, { migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations'), mode: 'replay' });
+  catalog = workflowCatalog(home, db.graphs, createRedactor());
+  const deploy = create();
+  await deploy.connect(api);
+  expect(db.graphs.applied(id)?.status).toBe('active');
+  expect(deploy.state(id)).toBe('blocked');
+  expect(() => deploy.enqueue(id, version)).toThrow('Workflow unavailable');
+});
+
 it('retains the first applied timestamp through a crash before schedule sync', async () => {
   const trigger = { kind: 'schedule' as const, cron: '0 9 * * 1-5', timeZone: 'UTC', catchUp: true };
   version = revisionOf(catalog.save({ graph: { ...graph, trigger }, expected: version }));

@@ -7,6 +7,7 @@ import { companyPackage } from './support/company-package.mjs';
 import { launchCompany } from './support/launch.mjs';
 import { answerDialogs, httpServer, programFile } from './support/mcp-server.mjs';
 import { openTab } from './support/navigate.mjs';
+import { publishNotes } from './support/publish-notes.mjs';
 import { until } from './support/workflow.mjs';
 
 test('outside the training profile a pasted server is added with its key, connected and never shows the key again',
@@ -128,22 +129,7 @@ test('a step of a process works only with the servers it names, and its run wait
       });
       await page.getByRole('link', { name: 'Процессы', exact: true }).click();
       await page.locator('.engine-panel [data-state=ready]').waitFor({ timeout: 80_000 });
-      /** Published the way a person does it: a draft, its trial run, the card in the Inbox. */
-      const publish = (id, servers) => page.evaluate(async ([id, servers]) => {
-        const { workflows, inbox } = window.flow;
-        const agent = { id: 'analyst', name: 'Разбор', type: 'agent', position: [0, 0],
-          parameters: { role: 'analyst', model: 'default', prompt: 'Оставь комментарий к обращению.', ...(servers && { servers }) } };
-        const { revision, digest } = await workflows.saveDraft({ expected: null, graph: { schemaVersion: 1, id, name: 'Разбор обращений', project: 'demo', trigger: { kind: 'manual' },
-          nodes: [agent, { id: 'message', name: 'Черновик', type: 'draft', position: [250, 0], parameters: { channel: 'general' } }],
-          connections: { 'Разбор': { main: [[{ node: 'Черновик', type: 'main', index: 0 }]] } } } });
-        const target = { id, version: { revision, digest } };
-        const report = await workflows.test({ ...target, testId: crypto.randomUUID() });
-        if (!report.ok) throw new Error('The trial run failed: ' + report.reason);
-        const request = await workflows.requestPublication({ ...target, action: 'publish' });
-        const card = (await inbox.publications()).find(item => item.id === request.id);
-        await inbox.decidePublication({ id: card.id, version: card.version, digest: card.digest, decision: 'approve' });
-        return { target, content: card.content };
-      }, [id, servers]);
+      const publish = (id, servers) => publishNotes(page, id, servers);
       const start = async ({ target }) => {
         await until(page, async ({ id }) => (await window.flow.workflows.get(id)).applied?.status === 'active', target, 60_000);
         return page.evaluate(({ id, version }) => window.flow.runs.start({ workflowId: id, version }), target);

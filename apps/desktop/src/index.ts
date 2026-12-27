@@ -434,7 +434,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       if (shutdown.exiting() || !mainWindow) return false;
       const { response } = await dialog.showMessageBox(mainWindow, {
         type: 'warning', message: 'Сбросить состояние «Потока»?',
-        detail: 'Остановим прогоны и закроем приложение. Навсегда удалятся чаты, прогоны со снимками, карточки «Входящих», журнал решений, статистика и память Codex. ' +
+        detail: 'Остановим прогоны и закроем приложение. Навсегда удалятся чаты, прогоны со снимками, карточки «Входящих», журнал решений, статистика и память Codex. Опубликованные процессы остановятся, их нужно будет опубликовать заново. ' +
           'Настройки, заметки в memory/, процессы, серверы MCP, ветки репозиториев, журналы и резервные копии останутся.',
         buttons: ['Отмена', 'Сбросить и закрыть'], defaultId: 0, cancelId: 0,
       });

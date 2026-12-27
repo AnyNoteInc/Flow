@@ -307,6 +307,9 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
         if (closed || engine !== client) return;
         await apply(id);
       }
+      // S8-13: a reset removes the decisions and keeps the files. Such a process says that it needs a new one.
+      const decided = new Set(registry.workflows());
+      for (const id of new Set(db.graphs.ids())) if (!decided.has(id) && db.graphs.applied(id)?.status === 'active') update(id, 'blocked');
     },
     /** The team server became reachable or the mode changed: apply team workflows waiting offline. */
     async teamChanged() {
