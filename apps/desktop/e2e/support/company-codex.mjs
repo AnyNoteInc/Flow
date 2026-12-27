@@ -53,6 +53,11 @@ const summaries = text => ({ items: JSON.parse(text).map(({ id, subject }) => ({
 function answer(thread, params) {
   const fields = params.outputSchema?.properties ?? {}, roles = fields.outcome?.enum ?? [];
   const text = params.input[0].text;
+  // S8-10: a condition of an observation in words.
+  if (fields.match) {
+    const { now } = JSON.parse(text), match = /готов/i.test(now);
+    return { match, summary: match ? 'Сборка готова.' : 'Сборка ещё идёт.' };
+  }
   if (fields.report && !roles.length) return report(text);
   if (fields.items) return summaries(text);
   if (roles.includes('fix') && thread.sandbox === 'workspace-write') return develop(thread.cwd);
@@ -71,7 +76,11 @@ const methods = {
   'thread/memory/read': () => ({ summary: null }),
   'thread/unsubscribe': () => ({ status: 'unsubscribed' }),
   'turn/interrupt': params => { chat.stop(params); return {}; },
-  'mcpServer/tool/call': () => ({ content: [] }),
+  // S8-10: the look of an observation at a program. No program is opened.
+  'mcpServer/tool/call': ({ tool, arguments: input }) => {
+    record({ call: tool, code: input.code });
+    return { content: input.code === 'await cua.getApp("com.apple.mail")' ? [{ type: 'text', text: 'Окно «Входящие»\n  [4] AXStaticText "Встреча перенесена на 15:00"' }] : [] };
+  },
   'thread/resume': params => methods['thread/start'](params),
   'thread/start': ({ threadId, cwd, sandbox: mode, model, config, developerInstructions = '', ephemeral = false, approvalPolicy = 'never' }) => {
     // S6-15: a thread that works on code names a permission profile in place of a sandbox mode.
@@ -92,6 +101,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
   if (method === 'turn/start') {
     const { threadId } = params, turnId = randomUUID();
     send({ id, result: { turn: { id: turnId, status: 'inProgress' } } });
+    // A step of a process holds a lease too: it wants its answer in the shape it named.
     if (chat.active && !params.outputSchema) return void chat.turn(threadId, turnId, params.input[0].text);
     let status = 'completed';
     try {
