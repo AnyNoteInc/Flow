@@ -6,6 +6,9 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { launch } from './support/launch.mjs';
+import { joinTeam } from './support/team-device.mjs';
+import { becomes } from './support/becomes.mjs';
+import { createSummary } from './support/workflow.mjs';
 
 // S5-15: the control scenario of stage 5 with the real desktop against the stand in colima
 // (`pnpm stand up`). It needs the stand, so it runs only with FLOW_STAND_ACCEPT=1:
@@ -48,20 +51,10 @@ function watch(app) {
 }
 
 async function enroll(page) {
-  await page.getByRole('link', { name: 'Настройки', exact: true }).click();
-  await page.getByRole('button', { name: 'Режим развёртывания', exact: true }).click();
-  await page.getByLabel('Адрес сервера').fill(address.slice(0, -1));
+  await page.locator('h1').waitFor();
   // The same name is the same user on the server: the reopened desktop sees the user's cards.
-  await page.getByLabel('Код приглашения').fill(stand('enroll', 'Анна').trim());
-  await page.getByRole('button', { name: 'Подключить устройство' }).click();
-  await page.getByRole('button', { name: 'Отключить устройство' }).waitFor();
-  await page.getByRole('group', { name: 'Режим' }).getByRole('button', { name: 'Команда' }).click();
-  await page.getByText(/^Подключено · Анна · сервер/).waitFor({ timeout: 30_000 });
-  // The switch follows the core's answer, so it turns on once the setting is stored.
-  const relay = page.getByRole('switch', { name: 'События relay для личных процессов' });
-  await relay.click();
-  await page.waitForFunction(() => document.querySelector('[aria-label="События relay для личных процессов"]')?.checked === true);
-  assert.equal((await page.evaluate(() => window.flow.team.status())).relayEvents, true);
+  await joinTeam(page, address, stand('enroll', 'Анна').trim());
+  assert.equal((await page.evaluate(() => window.flow.team.relayEvents(true))).relayEvents, true);
 }
 
 test('stage 5: a published team process runs on the server from a relay hook and a schedule while the desktop is closed',
@@ -86,8 +79,7 @@ test('stage 5: a published team process runs on the server from a relay hook and
       // each tested on recorded data and published through «Входящие».
       await page.getByRole('link', { name: 'Процессы', exact: true }).click();
       await page.locator('.engine-panel [data-state=ready]').waitFor({ timeout: 90_000 });
-      await page.getByRole('button', { name: 'Создать сводку', exact: true }).click();
-      await page.getByRole('button', { name: 'Протестировать' }).waitFor();
+      await createSummary(page);
       const slot = new Date(Math.ceil((Date.now() + 150_000) / 60_000) * 60_000);
       const requested = await page.evaluate(async ({ cron }) => {
         const { workflows } = window.flow;
@@ -118,13 +110,13 @@ test('stage 5: a published team process runs on the server from a relay hook and
         const card = page.getByRole('article', { name: 'Публикация · ' + name });
         await card.getByText('Сервер команды · ' + address).waitFor();
         await card.getByRole('button', { name: 'Опубликовать' }).click();
-        await page.getByText('Решение принято. Проверьте состояние процесса на схеме.').waitFor().catch(async error => {
+        await page.getByText('Решение принято. Процесс публикуется.').waitFor().catch(async error => {
           const state = await page.evaluate(async () => ({ alerts: [...document.querySelectorAll('[role=alert]')].map(node => node.textContent),
             cards: (await window.flow.inbox.publications()).map(item => [item.content.workflowId, item.status]) }));
           throw new Error('Publication not approved: ' + JSON.stringify(state), { cause: error });
         });
       }
-      await page.waitForFunction(async () => {
+      await becomes(page, async () => {
         const items = await Promise.all(['error-triage', 'morning-errors'].map(id => window.flow.workflows.get(id)));
         return items.every(item => item.applied?.revision === 1);
       }, null, { timeout: 60_000, polling: 500 });
@@ -143,10 +135,8 @@ test('stage 5: a published team process runs on the server from a relay hook and
       stop = watch(app);
       page = await app.firstWindow();
       page.setDefaultTimeout(30_000);
-      await page.getByRole('link', { name: 'Настройки', exact: true }).click();
-      await page.getByRole('button', { name: 'Режим развёртывания', exact: true }).click();
-      await page.getByRole('button', { name: 'Отключить устройство' }).click();
-      await page.getByLabel('Код приглашения').waitFor();
+      await page.locator('h1').waitFor();
+      await page.evaluate(() => window.flow.team.forget());
       await enroll(page);
       const waiting = async () => {
         const overview = await window.flow.team.overview();
@@ -174,7 +164,7 @@ test('stage 5: a published team process runs on the server from a relay hook and
       await page.getByText(/Решение отправлено: отклонено/).waitFor();
 
       // Both runs end on the server: the approved one after its draft, kept without sending.
-      await page.waitForFunction(async () => {
+      await becomes(page, async () => {
         const overview = await window.flow.team.overview();
         const mine = overview?.runs.filter(run => ['error-triage', 'morning-errors'].includes(run.workflowId));
         return mine?.length === 2 && mine.every(run => run.phase === 'completed');

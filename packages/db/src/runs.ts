@@ -1,8 +1,8 @@
-import { overviewStore,visibleRun,type RunAccess } from './overview.js';
+import { overviewStore, visibleRun } from './overview.js';
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
-  commChannel, sameRevision, graphRevision, graphStep, workflowKey, executionId, incomingEvent, runDetail, runId, runPriority, runStep, runSummary, workflowId,
+  sameRevision, graphRevision, graphStep, workflowKey, executionId, incomingEvent, runDetail, runId, runPriority, runStep, runSummary, workflowId,
   type ReplyOutcome, type GraphRevision, type ExecutionMode, type ProcessEvent, type RunStep, type RunSummary, type StepKind, type WorkflowId,
 } from '@flow/shared';
 
@@ -17,6 +17,8 @@ type RunRow = Omit<RunSummary, 'event' | 'createdAt' | 'startedAt' | 'finishedAt
   retry: string | null; revision: number | null; digest: string | null; event: string; createdAt: number; startedAt: number | null; finishedAt: number | null;
 };
 type StepRow = Omit<RunStep, 'startedAt' | 'finishedAt' | 'nodeId'> & { nodeId: string | null; startedAt: number; finishedAt: number | null };
+/** What a step reports. `output` is the whole answer, `owner` the only account that may read it (S8-11). */
+export type StepReport = Partial<Pick<RunStep, 'model' | 'threadId' | 'summary'>> & { output?: string; owner?: string };
 type Binding = { executionId: string | null; workflow: string | null };
 const date = (time: number | null) => time === null ? null : new Date(time).toISOString();
 function parseRun(row: RunRow) {
@@ -55,11 +57,12 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
       AND run_id IN (SELECT id FROM runtime.runs WHERE mode=?)`).get(id, mode);
     return row && parseStep(row);
   }
-  function setStep(id: string, status: RunStep['status'], meta: Partial<Pick<RunStep, 'model' | 'threadId' | 'summary'>> = {}) {
+  function setStep(id: string, status: RunStep['status'], meta: StepReport = {}) {
     const row = db.prepare(`UPDATE runtime.steps SET status=?, finished_at=?, model=?, thread_id=?, summary=?
       WHERE id=? AND status IN ('running','waiting') AND run_id IN (SELECT id FROM runtime.runs WHERE mode=?)`)
       .run(status, status === 'waiting' ? null : Date.now(), meta.model ?? null, meta.threadId ?? null, meta.summary ?? null, id, mode);
     if (!row.changes) throw new Error('Unexpected step state');
+    if (meta.output) db.prepare('INSERT INTO runtime.step_outputs(step_id,output,owner) VALUES (?,?,?)').run(id, meta.output, meta.owner ?? null);
     return parseStep(db.prepare<[string], StepRow>(stepSelect + ' WHERE id=?').get(id)!);
   }
   return {
@@ -75,8 +78,9 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
           RETURNING id,event_id`).all(now, mode, before) as { id: string; event_id: string }[];
         if (!ids.length) return 0;
         const clear = db.prepare('UPDATE runtime.steps SET summary=NULL WHERE run_id=?');
+        const drop = db.prepare('DELETE FROM runtime.step_outputs WHERE step_id IN (SELECT id FROM runtime.steps WHERE run_id=?)');
         const hide = db.prepare(`UPDATE runtime.events SET payload=json_set(payload,'$.title','История удалена') WHERE id=?`);
-        for (const row of ids) { clear.run(row.id); hide.run(row.event_id); }
+        for (const row of ids) { clear.run(row.id); drop.run(row.id); hide.run(row.event_id); }
         db.prepare('INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,?,?,?,?)')
           .run(now, 'system', 'retention.prune', mode, JSON.stringify([before, ids.length]));
         return ids.length;
@@ -91,17 +95,29 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
         WHERE r.workflow_id=? AND r.mode=? AND e.source='schedule' AND json_extract(e.payload,'$.key')=? LIMIT 1`)
         .get(workflowId.parse(workflow), mode, key);
     },
-    recent({ workflowId: workflow, status, limit = 20 }: { workflowId?: string; status?: RunSummary['status']; limit?: number },scope?:RunAccess) {
+    recent({ workflowId: workflow, status, limit = 20 }: { workflowId?: string; status?: RunSummary['status']; limit?: number }) {
       if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('Invalid run count');
       const rows = db.prepare<unknown[], RunRow>(
-        select + ' WHERE (? IS NULL OR r.workflow_id=?) AND (? IS NULL OR r.status=?)' + (scope?visibleRun:'')+' ORDER BY r.rowid DESC LIMIT ?');
-      return rows.all(mode, workflow ?? null, workflow ?? null, status ?? null, status ?? null,...scope?[JSON.stringify(scope)]:[], limit).map(parseRun);
+        select + ' WHERE (? IS NULL OR r.workflow_id=?) AND (? IS NULL OR r.status=?)' + visibleRun + ' ORDER BY r.rowid DESC LIMIT ?');
+      return rows.all(mode, workflow ?? null, workflow ?? null, status ?? null, status ?? null, limit).map(parseRun);
+    },
+    /** The whole answer of a step of this run. A text from somebody's mailbox is there only for its owner. */
+    output(id: string, stepId: string, owner?: string) {
+      return db.prepare<unknown[], string>(`SELECT o.output FROM runtime.step_outputs o JOIN runtime.steps s ON s.id=o.step_id
+        JOIN runtime.runs r ON r.id=s.run_id WHERE r.id=? AND r.mode=? AND s.id=? AND (o.owner IS NULL OR o.owner=?)`)
+        .pluck().get(runId.parse(id), mode, runId.parse(stepId), owner ?? null);
+    },
+    /** What one block gave this owner in the completed runs of its process since a moment, newest first. */
+    outputs(workflow: string, node: string, since: number, owner: string) {
+      return db.prepare<unknown[], { time: number; output: string }>(`SELECT s.started_at AS time, o.output FROM runtime.step_outputs o
+        JOIN runtime.steps s ON s.id=o.step_id JOIN runtime.runs r ON r.id=s.run_id
+        WHERE r.mode=? AND r.workflow_id=? AND r.status='completed' AND s.node_id=? AND s.started_at>=? AND o.owner=? ORDER BY s.started_at DESC`)
+        .all(mode, workflow, node, since, owner);
     },
     detail: (id: string) => runDetail.parse({ ...get(id), steps: steps(id),
       controlRevision: db.prepare('SELECT control_revision FROM runtime.runs WHERE id=? AND mode=?').pluck().get(id, mode) }),
-    list: (scope?:RunAccess) => db.prepare<unknown[], RunRow>(select + (scope?visibleRun:'')+' ORDER BY r.rowid DESC LIMIT 100')
-      .all(mode,...scope?[JSON.stringify(scope)]:[]).map(parseRun),
-    visible: (id:string,scope:RunAccess) => !!db.prepare(select+' WHERE r.id=?'+visibleRun).get(mode,runId.parse(id),JSON.stringify(scope)),
+    list: () => db.prepare<[string], RunRow>(select + visibleRun + ' ORDER BY r.rowid DESC LIMIT 100').all(mode).map(parseRun),
+    visible: (id: string) => !!db.prepare(select + ' WHERE r.id=?' + visibleRun).get(mode, runId.parse(id)),
     queued: () => db.prepare<[string], RunRow>(select +
       " WHERE r.status='queued' ORDER BY r.priority DESC,r.started_at,r.rowid LIMIT 100").all(mode).map(parseRun),
     unstarted: () => db.prepare<[string], RunRow>(select +
@@ -178,7 +194,7 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
         return activeStep(id)!;
       }).immediate();
     },
-    complete(stepId: string, meta?: Partial<Pick<RunStep, 'model' | 'threadId' | 'summary'>>) {
+    complete(stepId: string, meta?: StepReport) {
       return db.transaction(() => {
         if (meta?.threadId && db.prepare(`SELECT 1 FROM runtime.steps s JOIN runtime.runs r ON s.run_id=r.id
           WHERE s.thread_id=? AND r.mode=? AND s.run_id<>(SELECT run_id FROM runtime.steps WHERE id=?) LIMIT 1`)
@@ -189,51 +205,27 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
     wait(id: string) {
       return db.transaction(() => {
         const step = activeStep(id);
-        if ((step?.kind !== 'approval' && step?.kind !== 'permission' && step?.kind !== 'communicate' && step?.kind !== 'wait' &&
-          step?.kind !== 'browser') || step.status !== 'running') throw new Error('Missing approval step');
+        if ((step?.kind !== 'approval' && step?.kind !== 'permission' && step?.kind !== 'wait' &&
+          step?.kind !== 'browser' && step?.kind !== 'agent') || step.status !== 'running') throw new Error('Missing approval step');
         setStatus(id, 'running', 'waiting', step.kind === 'wait');
         return setStep(step.id, 'waiting');
       }).immediate();
     },
-    resolveWait(id: string, stepId: string, outcome: ReplyOutcome) {
+    resolveWait(id: string, stepId: string, outcome: ReplyOutcome, summary?: string) {
       return db.transaction(() => {
         const step = activeStep(id);
         if (step?.kind !== 'wait' || step.id !== stepId || step.status !== 'waiting') throw new Error('Stale reply');
         setStatus(id, 'waiting', 'queued');
-        const message = commChannel.safeParse(get(id).event.source).success;
-        return setStep(step.id, 'completed', { summary: outcome === 'reply' ?
-          (message ? 'Получен ответ в беседе' : 'Получен ответ в MR') : 'Срок истёк без ответа' });
+        return setStep(step.id, 'completed', { summary: summary ?? (outcome === 'reply' ? 'Получен ответ в MR' : 'Срок истёк без ответа') });
       }).immediate();
     },
-    confirmMessage(id:string,stepId:string,operation:string) {
-      return db.transaction(()=>{
-        const step = activeStep(id);
-        if (step?.kind!=='communicate' || step.id!==stepId || step.status!=='waiting' ||
-            !db.prepare(`SELECT 1 FROM runtime.comm_steps s JOIN runtime.comm_outbox o ON s.thread_id=o.thread_id
-              JOIN runtime.approvals a ON a.id=o.approval_id JOIN runtime.runs r ON s.run_id=r.id
-              WHERE r.id=? AND r.mode=? AND r.execution_id=s.execution_id AND r.graph_digest=s.graph_digest
-              AND s.step_id=? AND o.operation=? AND o.state='confirmed' AND a.decision='approve' AND a.actor='user'
-              AND a.item_id=s.thread_id AND json_extract(o.receipt,'$.operation')=o.operation
-              AND json_extract(o.receipt,'$.digest')=a.digest
-              AND json_extract(a.snapshot,'$[3].runId')=r.id AND json_extract(a.snapshot,'$[3].source')=s.snapshot`)
-              .get(id,mode,stepId,runId.parse(operation))) throw new Error('Missing receipt');
-        // Set the cursor before n8n is allowed to resume. A reply may arrive
-        // between this commit and registration of the next step.
-        if (!db.prepare(`UPDATE runtime.comm_steps SET operation=?,reply_cursor=(
-            SELECT COALESCE(MAX(rowid),0) FROM runtime.comm_incoming)
-            WHERE run_id=? AND step_id=? AND operation IS NULL`).run(operation,id,stepId).changes)
-          throw new Error('Already delivered');
-        setStatus(id,'waiting','queued');
-        return setStep(stepId,'completed',{summary:'Доставка подтверждена'});
-      }).immediate();
-    },
-    resume(id: string, meta?: Partial<Pick<RunStep, 'model' | 'threadId' | 'summary'>>) {
+    resume(id: string, meta?: StepReport) {
       return db.transaction(() => {
         const step = activeStep(id);
-        if ((step?.kind !== 'approval' && step?.kind !== 'permission' && step?.kind !== 'browser') || step.status !== 'waiting')
+        if ((step?.kind !== 'approval' && step?.kind !== 'permission' && step?.kind !== 'browser' && step?.kind !== 'agent') || step.status !== 'waiting')
           throw new Error('Missing pending approval');
-        // Only a browser step reports what it did (S7-09); an approval's report is its card.
-        if (meta && step.kind !== 'browser') throw new Error('Unexpected step report');
+        // Only a browser step (S7-09) and an agent step (S8-06) report what they did; an approval's report is its card.
+        if (meta && step.kind !== 'browser' && step.kind !== 'agent') throw new Error('Unexpected step report');
         setStatus(id, 'waiting', 'queued');
         return setStep(step.id, 'completed', meta);
       }).immediate();

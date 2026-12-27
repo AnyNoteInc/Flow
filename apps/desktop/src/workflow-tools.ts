@@ -1,10 +1,11 @@
 import { firstDate } from './schedules';
 import { toolCatalog } from './tool-catalog';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { GraphInspection } from '@flow/engine';
 import type { ToolCatalog, ToolContext } from '@flow/mcp';
 import {
-  withTrigger, describeGraphChanges, patchGraph, sameRevision, workflowToolInputs, type GraphRevision,
+  withTrigger, describeGraphChanges, observedWait, patchGraph, sameRevision, workflowToolInputs, type GraphRevision,
   type VersionedWorkflow, type WorkflowActor, type WorkflowDocument, type WorkflowTool, type WorkflowSummary,
   type WorkflowTestInput, type WorkflowTestResult,
 } from '@flow/shared';
@@ -24,6 +25,9 @@ interface Options {
   commands: CommandReview;
 }
 
+const places = (graph?: WorkflowDocument) => graph?.nodes.flatMap(node => node.type === 'wait' && observedWait(node.parameters) &&
+  ['path', 'repository', 'app'].includes(node.parameters.subject.kind) ? [node.parameters.subject] : []) ?? [];
+
 export function workflowTools(options: Options): ToolCatalog {
   const { tools, add } = toolCatalog(workflowToolInputs);
   const { catalog, inspect, tests } = options;
@@ -33,6 +37,13 @@ export function workflowTools(options: Options): ToolCatalog {
   }
   function save(tool: WorkflowTool, ctx: ToolContext, graph: WorkflowDocument, expected: GraphRevision | null) {
     ctx.check();
+    // Before a card is made: a person must not be asked to approve what cannot be saved.
+    if (catalog.removed(graph)) throw new Error('Removed steps');
+    // A file, a repository and a program are chosen by the person in the form, which also gives them their names. An agent
+    // may keep what the draft has, and neither carry it to another process nor call it something else (S8-15).
+    const kept = expected ? places(catalog.get(graph.id).draft?.graph) : [];
+    if (tool !== 'workflow_restore' && places(graph).some(place => !kept.some(item => isDeepStrictEqual(item, place)))) throw new Error('Chosen by the person only');
+    firstDate(graph.trigger);
     if (ctx.decision === 'ask') return options.commands.draft(tool, graph, expected, ctx);
     const value = catalog.save({ graph, expected }, author(tool, ctx));
     options.saved(value);
@@ -68,7 +79,6 @@ export function workflowTools(options: Options): ToolCatalog {
   add('workflow_triggers', 'Изменить способ запуска в черновике. Для активации потребуется публикация', ({ id, version, trigger }, ctx) => {
     const draft = catalog.get(id).draft;
     if (!draft || !sameRevision(draft, version)) throw new Error('Stale trigger');
-    firstDate(trigger);
     return save('workflow_triggers', ctx, withTrigger(draft.graph,trigger), version);
   }, true);
   add('workflow_validate', 'Проверить схему без сохранения', async ({ graph }, ctx) => {
@@ -80,7 +90,7 @@ export function workflowTools(options: Options): ToolCatalog {
   add('workflow_restore', 'Восстановить сохранённую версию как новый черновик', ({ id, revision, expected }, ctx) => {
     return save('workflow_restore', ctx, catalog.version(id, revision).graph, expected);
   }, true);
-  add('workflow_test', 'Проверить версию на тестовых данных без внешних действий', async (target, ctx) => {
+  add('workflow_test', 'Проверить версию: агенты отвечают по-настоящему, почта и сайты не открываются, наружу ничего не уходит', async (target, ctx) => {
     const testId = randomUUID();
     const cancel = () => tests.cancel(testId);
     ctx.signal.addEventListener('abort', cancel, { once: true });

@@ -1,5 +1,3 @@
-import {FollowMessage} from './comm-watch'
-import {commHref,type CommData} from './comm-data'
 import { UsedMemory } from './used-memory'
 import { Remember } from './memory-review'
 import { names, states } from './run-labels'
@@ -9,7 +7,8 @@ import { useEngine } from './engine-status'
 import { WorkflowShelf } from './workflow-shelf'
 import { workflowLink } from './routes'
 import { Sample } from './sample'
-import type { RunDetail, RunSummary, StepKind } from '@flow/shared'
+import { mailSource, type RunDetail, type RunStep, type RunSummary, type StepKind, type WorkflowDocument } from '@flow/shared'
+import { useOutput } from './last-run'
 import { Logs } from './logs'
 import { DeliveryResult } from './delivery'
 import { AgentScreen } from './agent-screen'
@@ -32,22 +31,17 @@ const issues = {
   boot: 'Не удалось запустить локальный процесс. Подробности доступны в журнале сеанса.',
 }
 
-export function EnginePanel({ status, failed }: ReturnType<typeof useEngine>) {
-  return (
-    <Card className="config engine-panel">
-      <header>
-        <h2><Spline />Движок процессов</h2>
-        <Chip role="status" data-state={status?.state}>{status ? labels[status.state] :
-          !window.flow ? 'Предпросмотр' : failed ? 'Нет связи' : 'Проверяем…'}</Chip>
-      </header>
-      {status ? <>
-        <p>n8n {status.version} · Слотов для одновременного запуска — {status.slots}</p>
-        {status.state === 'recovering' ? <p>Восстанавливаем локальное соединение.</p> :
-          status.reason && <p>{issues[status.reason]}</p>}
-      </> : <p>{failed ? 'Не удалось прочитать состояние движка.' :
-        window.flow ? 'Проверяем подключение…' : 'Запуск доступен в настольном приложении.'}</p>}
-    </Card>
-  )
+/** One quiet line under the processes, only while the engine does not work: what is wrong and what to do. The training profile always has it, with a check of its own. */
+function EnginePanel({ status, failed, check }: ReturnType<typeof useEngine> & { check?: () => void }) {
+  if (!check && (status ? ['ready', 'starting'].includes(status.state) : !failed)) return null
+  return <footer className="engine-panel">
+    <span title={status ? 'n8n ' + status.version + ' · одновременно до ' + status.slots + ' прогонов' : undefined}>Движок процессов</span>
+    <span role="status" data-state={status?.state}>{status ? labels[status.state] :
+      !window.flow ? 'Предпросмотр' : failed ? 'Нет связи' : 'Проверяем…'}</span>
+    {check && <Button variant="text" onClick={check} disabled={status?.state !== 'ready'}>Запустить проверку</Button>}
+    {status && status.state !== 'recovering' && status.reason && <p>{issues[status.reason]}</p>}
+    {failed && !status && <p>Не удалось прочитать состояние движка.</p>}
+  </footer>
 }
 
 const time = (value: string) => new Date(value).toLocaleTimeString('ru-RU')
@@ -99,12 +93,28 @@ function useHistory(requested?: string) {
     listFailed, detailFailed: !!current && current === detailFailed, retry: () => setAttempt(n => n + 1) }
 }
 
-interface ProcessProps { conversations:CommData;replay: boolean; live?: boolean; selected?: string; log?: boolean; step?: string
+/** The version a run works by: its blocks have the names the person gave them. Null until it is read, and when there is none. */
+function useRunGraph(run?: RunDetail) {
+  const [graph, setGraph] = useState<WorkflowDocument | null>(null)
+  const id = run?.workflowId, revision = run?.version?.revision
+  useEffect(() => {
+    let active = true
+    setGraph(null)
+    if (id && revision) window.flow?.workflows.version({ id, revision }).then(item => { if (active) setGraph(item.graph) }, () => { /* The kinds of the steps stay. */ })
+    return () => { active = false }
+  }, [id, revision])
+  return graph
+}
+
+interface ProcessProps { replay: boolean; live?: boolean; selected?: string; log?: boolean; step?: string
   /** Only the list of runs and the chosen one, without the shelf of processes. */
   history?: boolean }
-export function Processes({ conversations,replay, live = false, selected, log, step: target, history = false }: ProcessProps) {
+export function Processes({ replay, live = false, selected, log, step: target, history = false }: ProcessProps) {
   const engine = useEngine()
   const { list, current, select, detail, listFailed, detailFailed, retry } = useHistory(selected)
+  const graph = useRunGraph(detail)
+  // The history of a process that reads letters holds only neutral lines (S8-11): there is nothing in them to remember.
+  const letters = !!graph && !!mailSource(graph)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState(false)
   useEffect(() => { setError(false) }, [current])
@@ -141,19 +151,8 @@ export function Processes({ conversations,replay, live = false, selected, log, s
     </div> : !history && <>
       {(replay || live) && <WorkflowShelf live={live} />}
       {replay && <Sample full />}
-      <div className="process-overview">
-      <Card className="process-start">
-        <div>
-          <h2>Проверка движка</h2>
-          <p>{replay || live ? 'Тестовый процесс проверит очередь и связь с n8n. Внешние сервисы не используются.' :
-            'Проверка запуска доступна в тестовом режиме.'}</p>
-        </div>
-        {(replay || live) && <Button variant="tonal" onClick={() => void change()} disabled={pending || engine.status?.state !== 'ready'}>
-          Запустить проверку <ArrowRight size={18} />
-        </Button>}
-      </Card>
-      <EnginePanel {...engine} />
-    </div></>}
+      <EnginePanel {...engine} check={replay ? () => { if (!pending) void change() } : undefined} />
+    </>}
     {(focused || history) && (listFailed || detailFailed) && <div className="process-error" role="alert">
       {listFailed && <p>Не удалось прочитать историю прогонов.</p>}
       {detailFailed && <p>Не удалось загрузить выбранный прогон.</p>}
@@ -177,27 +176,24 @@ export function Processes({ conversations,replay, live = false, selected, log, s
         </header>
         <p>{({ sentry: 'Sentry', jira: 'Jira', gitlab: 'GitLab', manual: 'Вручную', schedule: 'По расписанию', chat: 'Из чата',
           watch: 'Наблюдение', mail: 'Почта', telegram: 'Telegram', mattermost: 'Mattermost' })[detail.event.source]} · {time(detail.createdAt)} · Приоритет {detail.priority}</p>
-        {conversations.rows.filter(row=>row.runId===detail.id || row.id===detail.conversationId).map(row=><div key={row.id}>
-          <a className="run-link" href={commHref(row.id)}>Открыть беседу · {row.subject}</a>
-          <FollowMessage row={row} data={conversations.watches}/>
-        </div>)}
         <nav className="run-tabs" aria-label="Прогон">
-          {detail.workflowId !== 'engine-check' && <a href={workflowLink(detail.workflowId, detail.id) + (detail.workflowId === 'mail-digest' && detail.event.project === 'mail' ? '&template=1' : '')}>Схема</a>}
+          {detail.workflowId !== 'engine-check' && !(live && detail.workflowId === 'sentry-fix') && <a href={workflowLink(detail.workflowId, detail.id) + (detail.workflowId === 'mail-digest' && detail.event.project === 'mail' ? '&template=1' : '')}>Схема</a>}
           <a href={'#/processes?run=' + detail.id} aria-current={!journal ? 'page' : undefined}>Шаги</a>
           <a href={'#/processes?run=' + detail.id + '&tab=log'} aria-current={journal ? 'page' : undefined}>Журнал</a>
         </nav>
         {(replay || live) && <UsedMemory key={detail.id} run={detail.id} />}
         {journal ? <Logs key={detail.id} run={detail.id} finished={!!detail.finishedAt} /> : <>
-        {detail.delivery && <DeliveryResult result={detail.delivery} source={detail.id} />}
+        {detail.delivery && <DeliveryResult result={detail.delivery} />}
         {focused && detail.workflowId === 'sentry-fix' && <ProcessPath detail={detail} />}
         <ol className="run-steps">
           {detail.steps.map(step => <li key={step.id} data-step={step.status}
             ref={step.id === target ? highlight : undefined} aria-current={step.id === target ? 'step' : undefined}>
             {step.status === 'completed' ? <CheckCircle2 size={22} /> : <CircleDashed size={22} />}
             <div><strong>{detail.workflowId === 'mail-digest' && step.nodeId === 'save' ? 'Запись в память' :
-              detail.workflowId === 'mail-digest' && step.nodeId === 'move' ? 'Перенос в корзину' : names[step.kind]}</strong>
+              detail.workflowId === 'mail-digest' && step.nodeId === 'move' ? 'Перенос в корзину' : graph?.nodes.find(node => node.id === step.nodeId)?.name ?? names[step.kind]}</strong>
               {step.summary && <p>{step.summary}</p>}
-              {(replay || live) && step.status === 'completed' && step.summary && <Remember origin={{ kind: 'step', step: step.id, run: detail.id }} text={step.summary} />}
+              {step.status === 'completed' && step.summary && <FullResult step={step} />}
+              {(replay || live) && !letters && step.status === 'completed' && step.summary && <Remember origin={{ kind: 'step', step: step.id, run: detail.id }} text={step.summary} />}
             </div>
             <time dateTime={step.startedAt}>{time(step.startedAt)}</time>
             <Badge status={step.status} />
@@ -214,6 +210,12 @@ export function Processes({ conversations,replay, live = false, selected, log, s
   </>
 }
 
+
+function FullResult({ step }: { step: RunStep }) {
+  const output = useOutput(step)
+  if (output?.failed) return <p role="alert">Не удалось прочитать результат целиком.</p>
+  return output?.text && output.text !== step.summary ? <details><summary>Результат целиком</summary><p className="step-output">{output.text}</p></details> : null
+}
 
 const stages: { label: string; group: StepKind[] }[] = [
   { label: 'Sentry', group: ['dispatch', 'checkout'] },

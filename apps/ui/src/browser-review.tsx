@@ -54,7 +54,7 @@ export function BrowserApproval({ card, generation, onResult }: { card: BrowserC
   const { id, digest, version, browserRequest: review } = card
   const { request, run } = review
   // S7-09: a card of a process's browser step. The run goes on by itself; rejecting it cancels the run.
-  const next = run ? 'Прогон продолжится.' : 'Напишите в чате, чтобы агент продолжил.'
+  const next = run ? 'Прогон продолжится.' : 'Агент продолжит в чате.'
   async function decide(decision: 'approve' | 'reject') {
     if (!window.flow || busy) return
     wait(true)
@@ -74,7 +74,7 @@ export function BrowserApproval({ card, generation, onResult }: { card: BrowserC
     <header className="decision-source"><Chip>Встроенный браузер</Chip><span>{run ? 'Процесс «' + run.name + '»' : 'Агент в чате'}</span></header>
     {request.kind === 'signin' ? <>
       <h2>Войти на {review.site}?</h2>
-      <p>Процесс ждёт вашего входа. Откройте вкладку процесса в «Обзоре» → «Браузер», войдите и нажмите «Готово, продолжить» там или здесь.</p>
+      <p>Процесс ждёт вашего входа. Откройте вкладку процесса в «Чате» → «Браузер», войдите и нажмите «Готово, продолжить» там или здесь.</p>
       <p>Адрес · <code>{review.url}</code></p>
     </> : request.kind === 'site' ? <>
       <h2>Разрешить агенту сайт {review.site}?</h2>

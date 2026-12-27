@@ -1,55 +1,40 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Button, Chip } from '@flow/design-system'
-import {
-  dailyMailId, isExchangeMail, sameRevision, type PublicationCard, type PublishInput, type WorkflowActor, type WorkflowRecord, type WorkflowTestReport,
-} from '@flow/shared'
-import { Check, Inbox as InboxIcon } from './icons'
+import { dailyMailId, readsMailbox, ruleText, subjectText, usesLogin, type PublicationCard, type WorkflowActor } from '@flow/shared'
+import { Check } from './icons'
+import { paceText } from './observation-text'
 import { workflowLink } from './routes'
-import { TestReport } from './workflow-test'
-import { channelNames } from './comm-data'
+import { profileText, stepNames, TestReport } from './workflow-test'
+import { roleNames } from './setting-groups'
 import { triggerText } from './trigger-text'
+import { termText } from './wait-fields'
 
 const titles = { publish: 'Публикация', unpublish: 'Снятие с публикации', archive: 'Архивация' }
 const choices = { publish: 'Опубликовать', unpublish: 'Снять с публикации', archive: 'В архив' }
 const statuses = { pending: 'Нужно решение', approved: 'Одобрено', rejected: 'Отклонено', expired: 'Устарело' }
-const roles = { analyst: 'Аналитик', developer: 'Разработчик', reviewer: 'Ревьюер' }
+const hints = {
+  publish: 'После публикации процесс запускается так, как указано ниже. Отправки и другие необратимые действия по-прежнему ждут вашего решения.',
+  unpublish: 'Новые запуски прекратятся. Черновик и история останутся.',
+  archive: 'Процесс уйдёт в архив: запустить или изменить его больше нельзя, прогоны и версии останутся.',
+}
+const done = { publish: 'Решение принято. Процесс публикуется.', unpublish: 'Решение принято. Процесс снимается с публикации.', archive: 'Решение принято. Процесс уходит в архив.' }
 
 function actor({ by, tool }: WorkflowActor) {
-  return { user: 'Вы', thread: 'Codex', file: 'Из файла', system: 'Система' }[by] + ' · ' + tool
+  return { user: 'Вы', thread: 'Codex', file: 'Из файла', system: 'Система' }[by] + (tool === 'rights' ? ' · изменились права' : '')
 }
 
-export function PublicationRequest({ record, report, dirty }: {
-  record: WorkflowRecord; report: WorkflowTestReport | null; dirty: boolean
-}) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(false)
-  const { draft, applied, published } = record
-  if (dirty || record.deployment === 'applying' || record.conflict || record.damagedDraft || applied?.status === 'archived') return null
-  const publish = draft && report && report.id === record.id && sameRevision(draft, report.version) &&
-    (applied?.status !== 'active' || record.deployment === 'blocked' || !sameRevision(draft, applied))
-  if (!publish && !published) return null
-  async function request(action: PublishInput['action']) {
-    if (!window.flow || busy) return
-    const selected = action === 'publish' ? draft : published
-    if (!selected) return
-    const { digest, revision } = selected
-    setBusy(true); setError(false)
-    try {
-      const { id } = await window.flow.workflows.requestPublication({ id: record.id, action, version: { revision, digest } })
-      window.location.hash = '#/inbox?item=' + id
-    } catch { setError(true) } finally { setBusy(false) }
-  }
-  return <section className="workflow-actions" aria-label="Согласование процесса">
-    {publish && <Button variant="primary" disabled={busy} onClick={() => void request('publish')}>
-      <InboxIcon size={18} />На согласование</Button>}
-    {applied?.status === 'active' && <Button disabled={busy} onClick={() => void request('unpublish')}>Запросить снятие</Button>}
-    {published && <Button variant="text" disabled={busy} onClick={() => void request('archive')}>Запросить архивацию</Button>}
-    {error && <p role="alert">Карточка не создана. Проверьте текущую версию и отчёт.
-      {record.id === dailyMailId && <> Проверьте также <a href="#/extensions/connections">вход в ChatGPT</a> и{' '}
-        {draft && isExchangeMail(draft.graph)
-          ? <a href="#/extensions/mcp">настройки сервера okno</a>
-          : <a href="#/settings?group=computerUse">разрешение на Computer Use</a>}.</>}</p>}
-  </section>
+const mailboxes = { apple: 'Apple Mail', okno: 'Exchange через okno' }
+const signins = { saved: 'Вход, сохранённый во встроенном браузере', account: 'Служебная запись', person: 'Входите вы сами, каждый раз' }
+
+/** The blocks of the version under the names the person gave them. Until it is read, the agents of the card. */
+function useStepNames({ workflowId: id, version: { revision }, agents }: PublicationCard['content']) {
+  const [names, setNames] = useState<ReadonlyMap<string, string>>()
+  useEffect(() => {
+    let active = true
+    window.flow?.workflows.version({ id, revision }).then(item => { if (active) setNames(stepNames(item.graph)) }, () => { /* The card has the names of its agents. */ })
+    return () => { active = false }
+  }, [id, revision])
+  return names ?? stepNames({ nodes: agents })
 }
 
 export function Publication({ item, onResult }: { item: PublicationCard; onResult: (message: string) => void }) {
@@ -62,88 +47,59 @@ export function Publication({ item, onResult }: { item: PublicationCard; onResul
     setBusy(true); setError(false)
     try {
       const result = await window.flow.inbox.decidePublication({ id, digest, version, decision })
-      onResult(result.status === 'approved' ? 'Решение принято. Проверьте состояние процесса на схеме.' :
-        result.status === 'expired' ? 'Карточка устарела. Откройте актуальную схему.' : 'Запрос отклонён. Черновик сохранён.')
+      onResult(result.status === 'approved' ? done[content.action] :
+        result.status === 'expired' ? 'Карточка устарела: процесс с тех пор изменился. Откройте его и запросите решение снова.' : 'Запрос отклонён, процесс остался как был.')
     } catch { setError(true) } finally { setBusy(false) }
   }
+  const names = useStepNames(content)
+  const mailbox = readsMailbox(content) ? content.mailbox ?? (content.connections.includes('okno') ? 'okno' : 'apple') : undefined
+  const { browser, trigger, wait } = content
+  const facts: [string, string | undefined][] = [
+    ['Проект', content.project], ['Запуск', triggerText(trigger)],
+    ['Читает почту', mailbox && mailboxes[mailbox]],
+    ['Сайт', browser?.url], ['Задача на сайте', browser?.task], ['Вход на сайт', browser && signins[browser.signin]],
+    ['Следит за', wait && subjectText(wait.subject)], ['Вход при чтении', wait && usesLogin(wait.subject) ? 'Ваш, из встроенного браузера' : undefined],
+    ['Когда продолжит', wait && ruleText(wait.rule)], ['Проверяет', wait && paceText(wait.everyMinutes) + ', не дольше ' + termText(wait.timeoutMinutes)],
+    ['Серверы MCP', [...new Set(content.agents.flatMap(node => node.parameters.servers ?? []))].join(', ')],
+    ['Подключения', mailbox ? undefined : content.connections.join(', ')],
+    ['Репозитории', content.repositories.join(', ')],
+    ['Память Codex', content.memory === undefined ? undefined : content.memory ? 'Агенты помнят прошлые прогоны' : 'Не используется'],
+    ['Каналы', content.channels.map(value => '#' + value).join(', ')],
+  ]
   return <article className="decision-card publication" data-current={pending} aria-label={titles[content.action] + ' · ' + content.name}>
     <header className="decision-source">
-      <Chip>{titles[content.action]}</Chip><span>{content.project} · {content.workflowId}</span>
+      <Chip>{titles[content.action]}</Chip><span>Процесс</span>
       {!pending && <Chip>{statuses[status]}</Chip>}
       <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString('ru-RU')}</time>
     </header>
     <h2>{content.name}</h2>
-    <p>{content.previous && content.action === 'publish' && 'Было · Версия ' + content.previous.revision + ' → '}
-      Версия {content.version.revision} · {triggerText(content.trigger)}</p>
+    <p className="decision-hint">{hints[content.action]}{content.action === 'publish' && mailbox && <> Codex будет получать{' '}
+      {mailbox === 'okno' ? 'темы и фрагменты прочитанных писем из Exchange.' : 'данные из видимых строк списка в Apple Mail.'}</>}
+      {content.action !== 'publish' && content.workflowId === dailyMailId && ' Сохранённые сводки останутся в памяти процессов.'}</p>
     <div className="publication-details">
-      <strong>Изменения</strong>
-      {content.changes.length ? <ul>{content.changes.map((line, i) => <li key={i}>{line}</li>)}</ul> : <p>Повторная активация</p>}
-      <dl>{[
-        ['Автор', actor(content.author)], ['Инициатор', actor(content.requester)],
-        ['Подключения', content.connections.join(', ')], ['Каналы', content.channels.map(value => content.trigger.kind === 'message' && value === content.trigger.source ?
-          channelNames[content.trigger.source] : '#' + value).join(', ')],
-        ['Внешние адреса', content.addresses.join(', ')], ['Репозитории', content.repositories.join(', ')],
-        ['Узлы Code', content.codeNodes.join(', ')],
-      ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value || 'Нет'}</dd></div>)}</dl>
+      <dl>{facts.map(([label, value]) => value && <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+      {content.agents.map(node => {
+        const profile = content.profiles?.find(item => item.id === node.id)
+        return <details key={node.id}>
+          <summary>{node.name} · {roleNames[node.parameters.role]}{profile ? ' · ' + profileText(profile) : node.parameters.model !== 'default' && ' · ' + node.parameters.model}</summary><p>{node.parameters.prompt}</p>
+        </details>
+      })}
       {!!content.routes?.length && <details><summary>Правила событий</summary>
         <ul>{content.routes.map((route, index) => <li key={index}>{route}</li>)}</ul></details>}
-      {content.agents.map(node => <details key={node.id}>
-        <summary>{roles[node.parameters.role]} · {node.parameters.model}</summary><p>{node.parameters.prompt}</p>
-      </details>)}
+      {/* What a process may do with the mailbox is said there, and the person agrees to it here. */}
+      <details open={content.action === 'publish' && !!(content.previous || mailbox)}><summary>Что изменилось</summary>
+        <p>{content.previous && content.previous.revision !== content.version.revision && content.action === 'publish' && 'Было · Версия ' + content.previous.revision + ' → '}Версия {content.version.revision}</p>
+        {content.changes.length ? <ul>{content.changes.map((line, i) => <li key={i}>{line}</li>)}</ul> : <p>Изменений нет, версия включается снова.</p>}
+        <p>Автор: {actor(content.author)}. Запросил: {actor(content.requester)}.</p></details>
     </div>
-    {content.report && <TestReport value={content.report} fromMessage={content.trigger.kind === 'message'} />}
-    <p className="decision-hint">{content.workflowId === dailyMailId
-      ? content.action === 'publish' ? <>Проверка использовала вымышленное письмо. После публикации Codex получит{' '}
-        {content.connections.includes('okno') ? 'темы и фрагменты прочитанных писем из Exchange через okno.' :
-          'данные из видимых строк списка в Apple Mail.'}</>
-        : 'Новые запуски прекратятся. Уже сохранённые сводки останутся в памяти процессов.'
-      : 'Только локальные тестовые данные. Права доступа не изменятся. Внешних отправок нет.'}</p>
+    {content.report && <TestReport value={content.report} names={names} earlier={content.earlier} />}
     {error && <p role="alert">Не удалось сохранить решение. Обновите «Входящие».</p>}
     <footer>
       {pending && <>
         <Button variant="primary" disabled={busy} onClick={() => void decide('approve')}><Check size={18} />{choices[content.action]}</Button>
         <Button variant="text" disabled={busy} onClick={() => void decide('reject')}>Отклонить</Button>
       </>}
-      <a href={workflowLink(content.workflowId)}>Открыть схему</a>
+      <a href={workflowLink(content.workflowId)}>Открыть процесс</a>
     </footer>
   </article>
-}
-
-
-export function Deployment({ record, disabled }: { record: WorkflowRecord; disabled: boolean }) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(false)
-  const { applied, published, deployment } = record
-  if (record.conflict && deployment !== 'failed' && deployment !== 'applying') return null
-  async function act(retry: boolean) {
-    if (busy || disabled || !window.flow) return
-    setBusy(true); setError(false)
-    try {
-      if (retry) await window.flow.workflows.retryDeployment(record.id)
-      else if (published) {
-        const { digest, revision } = published
-        const result = await window.flow.runs.start({ workflowId: record.id, version: { digest, revision } })
-        window.location.hash = '#/processes?run=' + result.runId
-      }
-    } catch { setError(true) } finally { setBusy(false) }
-  }
-  return <div className="workflow-actions">
-    {deployment === 'applying' ? <Chip role="status">Применяем решение…</Chip> :
-      deployment === 'failed' ? <>
-        <p role="alert">Не удалось применить решение в n8n. Повторите после завершения активных прогонов.</p>
-        <Button onClick={() => void act(true)} disabled={busy || disabled}>Повторить применение</Button>
-      </> : deployment === 'blocked' ? <p role="alert">Подтверждение устарело. Нужна повторная проверка.</p> :
-        applied?.status === 'archived' ? <Chip>В архиве</Chip> :
-          applied?.status === 'inactive' ? <Chip>Снят с публикации</Chip> :
-            published && applied?.status === 'active' && (deployment === 'ready' ? <>
-              <Chip>Активна версия {published.revision}</Chip>
-              {record.id === dailyMailId && <span>{isExchangeMail(published.graph) ? 'Exchange через okno' : 'Apple Mail'}</span>}
-              {published.graph.trigger.kind === 'message' ? <>
-                <span>Запуск по новому сообщению · {channelNames[published.graph.trigger.source]}</span>
-                <a className="run-link" href="#/inbox/messages">Открыть сообщения</a>
-              </> : <Button variant="primary" disabled={busy || disabled} onClick={() => void act(false)}>
-                Запустить версию {published.revision}</Button>}
-            </> : <Chip>Ожидаем подключения n8n</Chip>)}
-    {error && <p role="alert">Не удалось выполнить действие. Проверьте актуальную версию.</p>}
-  </div>
 }

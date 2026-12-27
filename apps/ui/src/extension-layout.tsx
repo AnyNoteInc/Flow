@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { Chip } from '@flow/design-system'
-import type { AccessSettings, CommChannel, ExtensionUsage, FlowApi, UsageRef } from '@flow/shared'
+import { useEffect, useState, type ReactNode } from 'react'
+import { Chip, ListDetail } from '@flow/design-system'
+import type { AccessSettings, ExtensionUsage, FlowApi, UsageRef } from '@flow/shared'
 import { workflowLink } from './routes'
 import './extensions.css'
 
@@ -67,32 +67,9 @@ export function ExtensionLayout({ label, items, selected, choose, actions, empty
   label: string; items: ExtensionItem[]; selected?: string; choose: (id: string) => void
   actions?: ReactNode; empty?: ReactNode; children: ReactNode
 }) {
-  const list = useRef<HTMLUListElement>(null)
-  function keys(event: KeyboardEvent) {
-    const index = items.findIndex(item => item.id === selected)
-    const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: items.length - 1 }[event.key]
-    if (next === undefined || next < 0 || next >= items.length) return
-    event.preventDefault()
-    const id = items[next]!.id
-    choose(id)
-    requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(id)}"]`)?.focus())
-  }
-  return <div className="extension-frame"><div className="extension-layout">
-    <nav className="extension-list" aria-label={label}>
-      <header><h3>{label}</h3>{actions}</header>
-      {items.length ? <ul role="listbox" aria-label={label} ref={list} onKeyDown={keys}>
-        {items.map(item => <li key={item.id} role="option" aria-selected={item.id === selected} data-item={item.id}
-          tabIndex={item.id === selected ? 0 : -1} onClick={() => choose(item.id)}>
-          <span className="extension-row">
-            <span className="extension-name">{item.name}</span>
-            {item.state && <Chip>{item.state}</Chip>}
-          </span>
-          <small>{[item.detail, item.users && processCount(item.users)].filter(Boolean).join(' · ')}</small>
-        </li>)}
-      </ul> : empty}
-    </nav>
-    <section className="extension-detail" aria-label="Сведения">{children}</section>
-  </div></div>
+  return <ListDetail label={label} selected={selected} onSelect={choose} actions={actions} empty={empty} className="extension-layout"
+    items={items.map(({ id, name, state, detail, users }) => ({ id, label: name, state: state && <Chip>{state}</Chip>,
+      note: [detail, users && processCount(users)].filter(Boolean).join(' · ') }))}>{children}</ListDetail>
 }
 
 export function DetailBlock({ title, children }: { title: 'Состояние' | 'Права' | 'Кто пользуется'; children: ReactNode }) {
@@ -101,19 +78,17 @@ export function DetailBlock({ title, children }: { title: 'Состояние' |
 
 /** Who uses it: `undefined` while the core answers, `'error'` when it could not. */
 export type Users = UsageRef[] | 'loading' | 'error' | 'signedOut'
-const channelNames: Record<CommChannel, string> = { mattermost: 'Mattermost', mail: 'Почта', telegram: 'Telegram' }
 
 function UsageLink({ user }: { user: UsageRef }) {
   switch (user.kind) {
     case 'workflow': return <><span>Процесс</span><a href={workflowLink(user.id)}>{user.name}</a>
       <Chip>{user.state === 'published' ? 'Опубликован' : 'Черновик'}</Chip></>
-    case 'repository': return <><span>Репозиторий</span><a href="#/repos">{user.id}</a></>
+    case 'repository': return <><span>Репозиторий</span><span>{user.id}</span></>
     case 'profile': return <><span>Профиль</span><a href={'#/extensions?id=' + encodeURIComponent('profile/' + user.name)}>{user.name}</a></>
     case 'chat': return <><span>Чат</span><a href="#/overview">{user.route === 'mcp' ? 'Чат с MCP' : 'Личные чаты'}</a></>
-    case 'comms': return <><span>Связь</span><a href="#/inbox/messages">{channelNames[user.channel]}</a></>
   }
 }
-const userKey = (user: UsageRef) => user.kind + ':' + ('id' in user ? user.id : 'name' in user ? user.name : 'route' in user ? user.route : user.channel)
+const userKey = (user: UsageRef) => user.kind + ':' + ('id' in user ? user.id : 'name' in user ? user.name : user.route)
 
 export function UsageList({ users, none = 'Пока никто не пользуется.' }: { users: Users; none?: string }) {
   if (users === 'loading') return <p className="extension-quiet">Узнаём, кто пользуется…</p>
@@ -124,8 +99,8 @@ export function UsageList({ users, none = 'Пока никто не пользу
 }
 
 type UsageSource = { on: FlowApi['on']; extensions: Pick<FlowApi['extensions'], 'usage'> }
-// The core has no event of its own for the usage: it changes with workflows, files, servers and channels.
-const changes = ['workflows.changed', 'config.changed', 'mcp.changed', 'comms.changed', 'settings.accessChanged'] as const
+// The core has no event of its own for the usage: it changes with workflows, files and servers.
+const changes = ['workflows.changed', 'config.changed', 'mcp.changed', 'settings.accessChanged'] as const
 
 /** Subscribe first, then read; only the latest answer is published. */
 export function observeUsage(api: UsageSource, generation: number, publish: (usage: ExtensionUsage | 'error') => void) {
@@ -142,7 +117,7 @@ export function observeUsage(api: UsageSource, generation: number, publish: (usa
   return () => { latest++; stops.forEach(stop => stop()) }
 }
 
-/** The rights of roles and sources, read only in «Расширения»: they change in «Права и безопасность». */
+/** The rights of the roles, read only in «Расширения»: they change in «Права и безопасность». */
 export function useAccess(api: FlowApi) {
   const [access, set] = useState<AccessSettings | 'error'>()
   useEffect(() => {
@@ -151,21 +126,20 @@ export function useAccess(api: FlowApi) {
       const request = ++latest
       api.settings.access().then(value => { if (request === latest) set(value) }, () => { if (request === latest) set('error') })
     }
-    const stops = [api.on('settings.accessChanged', load), api.on('connector.status', load)]
+    const stop = api.on('settings.accessChanged', load)
     load()
-    return () => { latest++; stops.forEach(stop => stop()) }
+    return () => { latest++; stop() }
   }, [api])
   return access
 }
 
-/** `key`: a change of what the tab lists, after which the core may know another usage or last check. */
-export function useExtensionUsage(generation: number | undefined, key?: unknown) {
+export function useExtensionUsage(generation: number | undefined) {
   const [usage, set] = useState<ExtensionUsage | 'error'>()
   const [attempt, retry] = useState(0)
   useEffect(() => {
     set(undefined)
     if (window.flow && generation !== undefined) return observeUsage(window.flow, generation, set)
-  }, [generation, attempt, key])
+  }, [generation, attempt])
   function usersOf(pick: (usage: ExtensionUsage) => UsageRef[] | undefined): Users {
     if (generation === undefined) return 'signedOut'
     if (usage === 'error') return 'error'

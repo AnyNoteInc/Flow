@@ -1,129 +1,138 @@
-import { useEffect, useRef, useState } from 'react'
-import { Button, Card, Chip, Option, Select } from '@flow/design-system'
-import type { SourceExample, WatchView } from '@flow/shared'
-import { MessagesSquare,Eye, GitBranch, Activity, CheckCircle2, SquarePen, Science, Clock } from './icons'
-import { actionLabels, watchCreators, watchDate, watchLabels, watchSources, type WatchData } from './watch-data'
-import {commHref,type CommData} from './comm-data'
-import { conditionLabel, useWatchConnections } from './company-watch-fields'
-import { WatchForm, scenarioFor } from './watch-form'
+import { useContext, useEffect, useState } from 'react'
+import { Button, Empty, ListDetail, Notice, type ListItem } from '@flow/design-system'
+import { subjectLink, subjectText, usesLogin, type ObservationReading, type ObservationView, type WatchView } from '@flow/shared'
+import { EventWatches } from './event-watches'
+import { Add } from './icons'
+import { ObservedAddress } from './observation-cards'
+import { hasUnfinished, ObservationForm } from './observation-form'
+import { lastValue, nearTime, outcomeText, paceText, readingLine, refusalText, shortDate, troubleLabels, troubleText, whenText } from './observation-text'
+import { OpenAddress } from './open-address'
+import { watchLabels, watchSources, type WatchData } from './watch-data'
 import './watches.css'
 
-const labels = {mail:MessagesSquare,mattermost:MessagesSquare,telegram:MessagesSquare,jira: CheckCircle2, gitlab: GitBranch, sentry: Activity }
-export function Watches({ data, selected, conversations, live = false }: { live?: boolean; data: WatchData;conversations:CommData; selected: string | null }) {
-  const [form, edit] = useState<WatchView | 'new'>()
-  const [source, setSource] = useState('')
-  const [creator, setCreator] = useState('')
-  const [activeOnly, setActive] = useState(false)
-  const [busy, wait] = useState(false)
-  const [failed, fail] = useState(false)
-  const [result, show] = useState('')
-  const focus = useRef<HTMLElement>(null)
-  const { items, generation, cards } = data
-  const connections = useWatchConnections(live)
-  const connected = !live || !!connections?.length
-  const ready = !data.loading
-  useEffect(() => { if (ready && selected) focus.current?.scrollIntoView({ block: 'nearest' }) }, [ready, selected])
-  const visible = items.filter(item => (!source || item.source === source) && (!creator || item.creator === creator) &&
-    (!activeOnly || item.status === 'waiting'))
-  const count = items.filter(item => item.status === 'waiting').length
-  async function act(item: WatchView, example?: SourceExample) {
-    if (busy || !window.flow || generation === undefined) return
-    fail(false)
-    show('')
-    wait(true)
+export function Watches({ data, selected, live = false }: { live?: boolean; data: WatchData; selected: string | null }) {
+  const { generation, observations: items } = data
+  const [form, open] = useState<'new' | 'edit' | undefined>(() => selected || !hasUnfinished() ? undefined : 'new')
+  const [ended, showEnded] = useState(false)
+  const [result, tell] = useState('')
+  useNow()
+  useEffect(() => { if (selected) open(undefined) }, [selected])
+  if (data.failed) return <Notice kind="error" action={<Button variant="text" onClick={data.retry}>Повторить</Button>}>Не удалось загрузить наблюдения.</Notice>
+  if (data.loading) return <p role="status">Загружаем наблюдения…</p>
+  if (generation === undefined) return <Empty action={<a href="#/extensions/connections">Войти в Codex</a>}>Чтобы ставить наблюдения, войдите в Codex.</Empty>
+
+  // Observations of the former connections were closed at the start of this version; the training profile still has its events.
+  const old = live ? data.items : []
+  const chosen = form === 'new' ? undefined : items.find(item => item.id === selected), former = form === 'new' ? undefined : old.find(item => item.id === selected)
+  const active = items.filter(item => item.status === 'waiting'), over = [...items.filter(item => item.status !== 'waiting'), ...old]
+  const shown = ended || former || chosen && chosen.status !== 'waiting' ? [...active, ...over] : active
+  const current = form === 'new' ? undefined : chosen ?? former ?? shown[0]
+  const go = (id: string) => { tell(''); open(undefined); window.location.hash = '#/watches?id=' + id }
+  const saved = (item: ObservationView, text: string) => { go(item.id); tell(text) }
+  const create = <ObservationForm generation={generation} done={item => saved(item, 'Готово. «Поток» уже читает.')}
+    cancel={items.length || old.length ? () => open(undefined) : undefined} />
+  const recorded = !live && <EventWatches data={data} selected={selected} />
+  if (!items.length && !old.length) return <><section className="flow-card watch-first">
+    {create}
+  </section>{recorded}</>
+  return <>
+    <ListDetail label="Наблюдения" className="watch-pane" items={shown.map(row)} selected={current?.id} onSelect={go}
+      actions={<Button variant="icon" aria-label="Новое наблюдение" title="Новое наблюдение" onClick={() => { tell(''); open('new') }}><Add size={22} /></Button>}
+      empty={<Empty>Сейчас ни за чем не следим.</Empty>}>
+      {form === 'new' || !current ? create : 'subject' in current ? form === 'edit' && current.status === 'waiting' ?
+        <ObservationForm key={current.id + current.revision} generation={generation} item={current} done={item => saved(item, 'Изменения сохранены.')} cancel={() => open(undefined)} /> :
+        <Details key={current.id} item={current} generation={generation} result={result} tell={tell} edit={() => { tell(''); open('edit') }} card={data.cards.find(card => card.hit.watchId === current.id && card.status === 'pending')?.id} /> :
+        <Former item={current} create={() => open('new')} />}
+    </ListDetail>
+    {over.length > 0 && (ended || shown === active) && <Button variant="text" className="watch-ended" aria-expanded={ended} onClick={() => showEnded(!ended)}>
+      {ended ? 'Скрыть завершённые' : 'Показать завершённые: ' + over.length}</Button>}
+    {recorded}
+  </>
+}
+
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+const formerName = ({ source, project, target }: WatchView) => watchSources[source] + ' · ' + (project === 'messages' ? 'Беседа' : target)
+function row(item: ObservationView | WatchView): ListItem {
+  if (!('subject' in item)) return { id: item.id, label: formerName(item), note: 'Закрыто' }
+  const value = lastValue(item)
+  if (item.status !== 'waiting') return { id: item.id, label: item.title, note: [watchLabels[item.status], value].filter(Boolean).join(' · ') }
+  return { id: item.id, label: item.title,
+    note: item.error ? <span className="watch-trouble">{troubleLabels[item.error]}{item.nextAt && ' · снова ' + nearTime(item.nextAt)}</span> :
+      item.checkedAt ? sentence([value, nearTime(item.checkedAt)].filter(Boolean).join(' · ')) : 'Читаем впервые' }
+}
+
+/** «5 минут назад» gets older while the person looks. */
+function useNow() {
+  const [, tick] = useState(0)
+  useEffect(() => {
+    const timer = setInterval(() => tick(value => value + 1), 30_000)
+    return () => clearInterval(timer)
+  }, [])
+}
+
+function Details({ item, generation, card, edit, result, tell }: {
+  item: ObservationView; generation: number; card?: string; edit: () => void; result: string; tell: (text: string) => void
+}) {
+  const [readings, set] = useState<ObservationReading[]>()
+  const [busy, wait] = useState<'check' | 'stop'>()
+  const [failed, fail] = useState('')
+  const openAddress = useContext(OpenAddress)
+  const { id, revision, subject, rule, error, status, checkedAt, nextAt } = item
+  useEffect(() => {
+    let live = true
+    window.flow!.watches.readings({ generation, id }).then(value => { if (live) set(value) }, () => { if (live) set([]) })
+    return () => { live = false }
+  }, [generation, id, revision, checkedAt, error, status])
+  async function act(kind: 'check' | 'stop') {
+    if (busy || !window.flow) return
+    wait(kind); fail(''); tell('')
     try {
-      if (example) {
-        await window.flow.connectors.sample(example)
-        show('Событие получено. Результаты совпадений появятся во «Входящих».')
-      } else {
-        await window.flow.watches.cancel({ generation, id: item.id, revision: item.revision })
-        show('Наблюдение снято.')
+      if (kind === 'stop') { await window.flow.watches.cancel({ generation, id, revision }); tell('Больше не следим.') }
+      else {
+        const answer = await window.flow.watches.check({ generation, id })
+        if (!answer.ok) fail(refusalText[answer.reason])
+        else if (!answer.item.error) tell('Прочитано только что.')
       }
-    } catch { fail(true) }
-    finally { wait(false) }
+    } catch { fail('Не получилось. Повторите попытку.') } finally { wait(undefined) }
   }
-  if (data.failed) return <Card><p role="alert">Не удалось загрузить наблюдения.</p><Button onClick={data.retry}>Повторить</Button></Card>
-  if (!ready) return <p role="status">Загружаем наблюдения…</p>
-  if (generation === undefined) return <Card>{live ? 'Войдите в Codex, чтобы наблюдать за задачами и MR.' : 'Наблюдения доступны в тестовом профиле.'} <a href="#/extensions/connections">Подключения</a></Card>
-  return <section className="watches">
-    <header className="watch-toolbar">
-      <div>
-        <Select className="flow-field" aria-label="Источник наблюдения" value={source} onChange={next => setSource(next)}>
-          <Option value="">Все источники</Option>
-          {Object.entries(watchSources).map(([key, label]) => <Option key={key} value={key}>{label}</Option>)}
-        </Select>
-        <Select className="flow-field" aria-label="Кто поставил" value={creator} onChange={next => setCreator(next)}>
-          <Option value="">Все авторы</Option>
-          {Object.entries(watchCreators).map(([key, label]) => <Option key={key} value={key}>{label}</Option>)}
-        </Select>
-        <Button variant={activeOnly ? 'tonal' : 'text'} aria-pressed={activeOnly} onClick={() => setActive(!activeOnly)}>
-          Только активные · {count}</Button>
-      </div>
-      <Button variant="primary" disabled={!connected} onClick={() => { edit('new'); fail(false); show('') }}><Eye size={19} />Новое наблюдение</Button>
+  const waiting = status === 'waiting', link = subjectLink(subject), process = item.creator === 'process'
+  return <article className="watch-details" aria-label={item.title}>
+    <header>
+      <h2>{item.title}</h2>
+      <ObservedAddress kind={subject.kind} shown={subjectText(subject)} link={link} login={usesLogin(subject)} />
     </header>
-    {live && connections?.length === 0 && <p>Чтобы следить за задачами и MR, добавьте подключение Jira или GitLab. <a href="#/settings?group=connections">Подключения</a></p>}
-    {form && <WatchForm connections={live ? connections ?? [] : undefined} generation={generation} message={form!=='new'?conversations.rows.find(r=>r.id===form.target):undefined} item={form === 'new' ? undefined : form} finish={saved => {
-      if (saved) {
-        setSource(''); setCreator(''); setActive(false)
-        show(form === 'new' ? 'Наблюдение создано.' : 'Изменения сохранены.')
-        window.location.hash = '#/watches?id=' + saved.id
-      }
-      edit(undefined)
-    }} />}
-    {failed && <p role="alert">Источник или версия наблюдения недоступны. Проверьте состояние подключения.</p>}
-    {result && <p role="status">{result}</p>}
-    {!visible.length && <Card className="watch-blank">
-      <div><Eye size={32} /></div>
-      <h2>{items.length ? 'Ничего не найдено' : 'Не пропустите ответ'}</h2>
-      <p>{items.length ? 'Попробуйте изменить фильтры.' : 'Узнайте, когда закроют задачу, ответят в обсуждении или повторится ошибка. Результат появится во «Входящих».'}</p>
-      {items.length ? <Button onClick={() => { setSource(''); setCreator(''); setActive(false) }}>Сбросить фильтры</Button> :
-        <Button variant="tonal" disabled={!connected} onClick={() => edit('new')}>{live ? 'Новое наблюдение' : 'Следить за PAY-241'}</Button>}
-    </Card>}
-    <div className="watch-list">
-      {visible.map(item => {
-        const Icon = labels[item.source]
-        const active = item.status === 'waiting'
-        const scenario = live ? undefined : scenarioFor(item)
-        const message=conversations.rows.find(row=>row.id===item.target)
-        const title=message?.subject??(item.project==='messages'?'Недоступная беседа':item.target)
-        const notice = cards.find(card => card.hit.watchId === item.id)
-        return <article key={item.id} ref={selected === item.id ? focus : null} className="watch-row"
-          aria-label={watchSources[item.source] + ' · ' + title} data-selected={selected === item.id} data-source={item.source}>
-          <div className="watch-symbol"><Icon size={23} /></div>
-          <div className="watch-main">
-            <header>
-              <span>{watchSources[item.source]} · {message?.author??(item.project==='messages'?'Переписка':item.project)}</span><span>Автор · {watchCreators[item.creator]}</span>
-              <Chip data-watch={active ? item.error ?? 'waiting' : item.status}>{watchLabels[active ? item.error ?? 'waiting' : item.status]}</Chip>
-            </header>
-            <h2>{title} <span>·</span> {scenario?.label ?? (item.condition.event==='mattermost.mention'?'Упоминание':live && !message ? conditionLabel(item.condition) : 'Новый ответ')}</h2>
-            {item.condition.author && <p>Автор ответа · {item.condition.author}</p>}
-            {item.condition.contains && <p>В тексте «{item.condition.contains}»</p>}
-            {item.condition.meaning && <p>Проверка Codex · {item.condition.meaning}</p>}
-            <p>{actionLabels[item.action.kind]}{item.action.kind === 'run' && ' · ' + item.action.id + ' · версия ' + item.action.version.revision}
-              {' · '}{item.repeat ? 'Каждый раз' : 'Один раз'}</p>
-            <div className="watch-times">
-              <span><Clock size={16} />До {watchDate(item.expiresAt)}</span>
-              <span>{item.checkedAt ? 'Проверено ' + watchDate(item.checkedAt) : 'Ждём первую проверку'}</span>
-            </div>
-            <footer>
-              {message && <a href={commHref(message.id)}>Открыть беседу</a>}
-              {item.runId && <a href={'#/processes?run=' + item.runId}>Связанный прогон</a>}
-              {notice && <a href={'#/inbox?item=' + notice.id}>Открыть карточку</a>}
-              {active && scenario && !item.error && <Button disabled={busy} variant="tonal"
-                onClick={() => void act(item, scenario.sample)}><Science size={17} />{scenario.button}</Button>}
-              {active && scenario?.sample.source === 'jira' && item.condition.event === 'issue.status' &&
-                <Button variant="text" disabled={busy} onClick={() => void act(item, { source: 'jira', action: 'reopen' })}>Вернуть в Open</Button>}
-            </footer>
-          </div>
-          {active && <div className="watch-actions">
-            {item.creator !== 'process' && <Button variant="text" disabled={busy || !message && !(live ? connected : scenario)} onClick={() => {
-              edit(item); fail(false); show('')
-            }}><SquarePen size={17} />Изменить</Button>}
-            <Button disabled={busy} onClick={() => void act(item)}>{item.creator === 'process' ? 'Снять и остановить прогон' : 'Снять'}</Button>
-          </div>}
-        </article>
-      })}
+    {waiting && error && <Notice kind="warning" action={error === 'signin' && link && openAddress && <Button variant="text" onClick={() => openAddress(link)}>Открыть и войти</Button>}>{troubleText(item)}</Notice>}
+    <div className="watch-summary">
+      <p>Когда сообщить: {whenText(rule)}{item.repeat && ', каждый раз'}.</p>
+      {item.action.kind === 'run' && <p>На карточке предложить процесс <a href={'#/processes?workflow=' + encodeURIComponent(item.action.id)}>{item.action.id}</a>.</p>}
+      {waiting ? <p>Читаем {paceText(item.everyMinutes)}, до {shortDate(item.expiresAt)}.{nextAt && ' Следующий раз — ' + nearTime(nextAt) + '.'}</p> : <p>{watchLabels[status]}.</p>}
+      {item.creator !== 'user' && <p>{process ? 'Этого ждёт прогон процесса.' : 'Предложил агент в чате, разрешили вы.'} {item.runId && <a href={'#/processes?run=' + item.runId}>Открыть прогон</a>}</p>}
     </div>
-    {!live && <p className="watch-hint"><Science size={18} />События взяты из локальных записей. Подключения к рабочим сервисам нет.</p>}
-  </section>
+    {(waiting || card) && <div className="watch-actions">
+      {waiting && <Button variant="tonal" disabled={!!busy} onClick={() => void act('check')}>{busy === 'check' ? 'Читаем…' : 'Проверить сейчас'}</Button>}
+      {waiting && !process && <Button variant="text" disabled={!!busy} onClick={edit}>Изменить</Button>}
+      {waiting && <Button variant="text" disabled={!!busy} onClick={() => void act('stop')}>{process ? 'Снять и остановить прогон' : 'Снять'}</Button>}
+      {card && <a href={'#/inbox?item=' + card}>Открыть карточку</a>}
+    </div>}
+    {failed && <Notice kind="error">{failed}</Notice>}
+    {result && <p className="observe-note" role="status">{result}</p>}
+    {!!readings?.length && <section className="watch-readings" aria-label="Что прочитано"><h3>Что прочитано</h3>
+      <ol>{readings.map(reading => <Reading key={reading.seq} reading={reading} />)}</ol>
+    </section>}
+  </article>
+}
+function Reading({ reading }: { reading: ObservationReading }) {
+  const line = readingLine(reading)
+  return <li data-outcome={reading.outcome}>
+    <time dateTime={reading.at}>{shortDate(reading.at)}</time>
+    <div><span>{line || reading.title}</span>{reading.outcome !== 'changed' && <small>{outcomeText(reading.outcome)}</small>}
+      {reading.start.length > 160 && <details><summary>Весь текст</summary><pre tabIndex={0}>{reading.start}</pre></details>}</div>
+  </li>
+}
+function Former({ item, create }: { item: WatchView; create: () => void }) {
+  return <article className="watch-details" aria-label={formerName(item)}>
+    <h2>{formerName(item)}</h2>
+    <p>Это наблюдение работало через подключение, которого больше нет, и закрыто. Поставьте новое по ссылке: подключать ничего не нужно.</p>
+    <div className="watch-actions"><Button variant="tonal" onClick={create}>Новое наблюдение</Button></div>
+  </article>
 }

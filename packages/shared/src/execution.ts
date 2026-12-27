@@ -1,3 +1,4 @@
+import { observedFacts } from './observations.ts';
 import { inputSource, referenceName } from './workflows.ts';
 import { credentialLiteral, sensitiveKey } from './sensitive.ts';
 import { z } from 'zod';
@@ -25,6 +26,8 @@ export const processEvent = z.strictObject({
   project: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/),
   title: text.max(320),
   time: timestamp,
+  /** What an observation found (S8-10): names and values, never the text it read. */
+  facts: observedFacts.optional(),
   issue: z.strictObject({
     type: z.literal('issue.created'), externalId: z.string().regex(/^[1-9][0-9]{0,15}$/),
     shortId: z.string().regex(/^[A-Z0-9]{1,20}-[A-Z0-9]{1,12}$/),

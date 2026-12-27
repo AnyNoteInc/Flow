@@ -1,10 +1,10 @@
-import { codexEffort, codexModel, type CodexModels, type ContextUsage, type SessionModel, type ThreadMemory } from '@flow/shared';
+import { codexEffort, codexModel, computerAsk, computerServerName, type ChatStep, type CodexModels, type ComputerAsk, type ContextUsage, type SessionModel, type ThreadMemory } from '@flow/shared';
 import { createHash, randomUUID } from 'node:crypto';
-import { inspectComputerUse, installComputerUse, localRuntime, type ComputerAction } from './computer.js';
-import { openThread, setThreadMemory, type WorkflowProfile } from './thread.js';
+import { openThread, ownRuntime, setThreadMemory, type FileProfile, type WorkflowProfile } from './thread.js';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
-import { appleMailSnapshot, type Notification, type Result } from './protocol.js';
+import { setTimeout as delay } from 'node:timers/promises';
+import { appSnapshot, type ComputerPrompt, type Notification, type Result } from './protocol.js';
 import { RpcClient, CodexError, type Transport } from './rpc.js';
 
 // A profile with the Flow gateway configured but no token or lease reports it as failed
@@ -20,6 +20,8 @@ export interface Account {
   method: Login; pending: boolean; reset?: boolean; owner?: string; loginError?: 'credentials' | 'failed';
   // Same ChatGPT user in the same workspace, for comparing two CODEX_HOMEs (S6-14). Stays in codex-host.
   identity?: string;
+  /** The owner has no personal plan: the notes of «Поток» are theirs all the same, Codex's own memory stays off (S8-09). */
+  managed?: true;
 }
 export interface SessionOptions {
   cwd: string;
@@ -31,12 +33,12 @@ export interface SessionOptions {
   onExit?: () => void;
   onCommentary?: (threadId: string, text: string) => void;
   turnTimeout?: number;
+  /** S8-07: a turn that shows no sign of life for this long is over. The time a person takes to decide does not count. */
+  idleTimeout?: number;
   cancelTimeout?: number;
   smoke?: boolean;
   /** Developer instructions of this session's chat threads (S6-17.3e4). */
   instructions?: string;
-  /** S7-13: the bundle ids of the running build, denied to computer use in a thread that has it. */
-  ownApps?: readonly string[];
 }
 /** What a chat turn brings along besides its text. */
 export interface ChatTurn {
@@ -51,6 +53,16 @@ export interface ChatTurn {
   opened?: (threadId: string) => void;
   /** S7-11: a session in a branch: its working copy and what the thread may touch there. */
   code?: { cwd: string; profile: Omit<WorkflowProfile, 'developerInstructions'>; key: string; instructions: string };
+  /** S8-07: the chat keeps its memory although it has tools. Only for a recording: live chats go through `sendPersonal`. */
+  remembers?: boolean;
+  /** S8-08: Computer Use in this chat, with the files its thread may read. */
+  desktop?: FileProfile;
+  /** The thread is open, but its Computer Use did not start: the chat goes on without it. */
+  computerLost?: () => void;
+  /** May Computer Use make this call in an app. The signal aborts when the turn is over: nobody waits for the answer then. */
+  ask?: (ask: ComputerAsk, over: AbortSignal) => Promise<boolean>;
+  /** S8-07: the message the agent is writing, whole so far, and the tool it is using; null when it is done with it. */
+  progress?: (change: { text: string } | { step: ChatStep | null }) => void;
 }
 type ActiveTurn = {
   id?: string;
@@ -60,10 +72,24 @@ type ActiveTurn = {
   settled: Promise<void>;
   cancellation?: Promise<void>;
   answer?: string;
-  usage?: ChatTurn['usage'];
+  chat?: ChatTurn;
   early: Notification[];
+  /** Tools that work now, in the order they began. */
+  steps: Map<string, ChatStep>;
+  writing?: { id: string; text: string };
+  over: AbortController;
+  /** The agent was let into an app: the runtime is told when the turn is over. */
+  acted: boolean;
+  /** A sign of life, or a question to the person that begins (1) or ends (-1). */
+  touch(waiting?: 1 | -1): void;
   finish(error?: CodexError): void;
 };
+/** What the screen shows of a tool call: names of a sane length, and what the agent calls it. */
+function stepOf({ server, tool, arguments: { title } }: { server: string; tool: string; arguments: { title?: string } }): ChatStep {
+  const purpose = computerAsk.shape.purpose.safeParse(title);
+  const shown = purpose.success && purpose.data ? purpose.data.slice(0, 200).trim() : '';
+  return { server: server.slice(0, 100), tool: tool.slice(0, 100), ...(shown && { title: shown }) };
+}
 
 export class CodexSession {
   private readonly rpc: RpcClient;
@@ -77,19 +103,35 @@ export class CodexSession {
   private starting = new Map<string, AbortController>();
   private owner?: string;
   private ownerEpoch?: string;
-  private pluginAccount?: string;
+  /** S6-18, S8-10: the thread that reads the window of an app. It has no turn, so its questions are answered here. */
+  private viewing?: { threadId: string; app: string };
   private accountEpoch = randomUUID();
 
   // Ephemeral binding for main ↔ host. Contains no account identifiers.
   get accountRevision() { return this.accountEpoch; }
 
-  private readonly preview?: () => string[];
   constructor(transport: Transport, private readonly options: SessionOptions) {
-    this.preview = transport.recordedNotes;
     this.rpc = new RpcClient(transport, message => this.notify(message), () => {
       this.invalidate();
       this.options.onExit?.();
-    });
+    }, prompt => this.decide(prompt), threadId => this.active.get(threadId)?.touch());
+  }
+
+  /** S8-08: Computer Use asks before each call in an app. Only the turn that is running now may be asked about. */
+  private async decide({ threadId, turnId, ask }: ComputerPrompt) {
+    if (threadId === this.viewing?.threadId) return ask.app === this.viewing.app && ask.call === 'get_app_state';
+    const turn = this.active.get(threadId);
+    // A question can come in one piece with the answer to turn/start: it waits for the turn to get its name, as notes do.
+    if (turn && !turn.id) await turn.started;
+    if (this.active.get(threadId) !== turn || !turn?.id || !turn.chat?.ask || !turn.chat.desktop || turn.cancel || turn.terminal || (turnId && turnId !== turn.id)) return false;
+    const purpose = [...turn.steps.values()].findLast(step => step.server === computerServerName)?.title;
+    turn.touch(1);
+    try {
+      const allowed = await turn.chat.ask({ ...ask, ...(purpose && { purpose }) }, turn.over.signal);
+      if (!allowed || this.active.get(threadId) !== turn || turn.cancel || turn.terminal) return false;
+      turn.acted = true;
+      return true;
+    } finally { turn.touch(-1); }
   }
 
   async initialize() {
@@ -124,10 +166,6 @@ export class CodexSession {
     // and workspace strings alone cannot establish continuity of ownership.
     const reset = !!this.owner && (owner !== this.owner || (!userId && this.ownerEpoch !== this.accountEpoch));
     if (reset) this.invalidate(true);
-    // Never expose the plugin identity to the UI or reuse the personal-memory key.
-    this.pluginAccount = method === 'chatgpt' && userId && (personal || account?.workspaceName?.trim())
-      ? createHash('sha256').update(JSON.stringify([userId, account?.planType, account?.workspaceName])).digest('hex')
-      : undefined;
     this.owner = owner;
     this.ownerEpoch = this.accountEpoch;
     let status: Account;
@@ -135,9 +173,11 @@ export class CodexSession {
       this.loginId = undefined;
       status = { method, pending: false };
       this.loginError = undefined;
-      if (personal && userId) status.owner = createHash('sha256').update('flow-memory:' + userId).digest('hex');
-      if (method === 'chatgpt' && userId)
+      if (method === 'chatgpt' && userId) {
+        status.owner = createHash('sha256').update('flow-memory:' + userId).digest('hex');
+        if (!personal) status.managed = true;
         status.identity = createHash('sha256').update(JSON.stringify(['flow-account', userId, personal, account?.workspaceName ?? null])).digest('hex');
+      }
     } else {
       status = { method: null, pending: !!this.loginId };
       if (this.loginError) status.loginError = this.loginError;
@@ -173,53 +213,49 @@ export class CodexSession {
     this.invalidate(true);
   }
 
-  async authorizePluginChange() {
-    if (this.options.smoke) throw new CodexError('unauthorized');
-    const status = await this.account();
-    if (status.method !== 'chatgpt' || status.reset) throw new CodexError('unauthorized');
-    if (this.active.size || this.starting.size) throw new CodexError('busy');
-    return this.pluginAccount;
-  }
-
-  async computerUse(command?: ComputerAction) {
-    if (this.options.smoke) throw new CodexError('unauthorized');
-    if (!command) return inspectComputerUse(this.rpc, this.options.home, this.options.cwd, true, this.options.ownApps);
-    const epoch = this.accountEpoch;
-    const owner = await this.authorizePluginChange();
-    return installComputerUse(this.rpc, this.options.home, {
-      ...command,
-      authorize: async () => {
-        if (owner !== await this.authorizePluginChange() || this.accountEpoch !== epoch) {
-          throw new CodexError('unauthorized');
-        }
-      },
-    }, this.options.cwd, this.options.ownApps);
-  }
-
-  // S6-18. This short-lived thread never receives turn/start. The signed plugin is
-  // asked only for Apple Mail's current view. An agent never sees the desktop tool.
-  async appleMailView(guard: () => Promise<void>) {
-    if (this.options.smoke) throw new CodexError('unauthorized');
-    const { threadId } = await openThread(this.rpc, this.options.cwd, 'workflow', undefined, {
-      ephemeral: true, computer: true, ownApps: this.options.ownApps, instructionRoot: this.options.home, developerInstructions: 'Только состояние окна Apple Mail.',
-    });
-    try {
-      const { data, nextCursor } = await this.rpc.call('mcpServerStatus/list', { threadId }, 8000);
+  /** The runtime of a thread once it has started: the list may come earlier, with the tools Codex remembers from the last time. */
+  private async runtime(threadId: string) {
+    for (const until = Date.now() + 60_000; ; await delay(250)) {
+      const { data, nextCursor } = await this.rpc.call('mcpServerStatus/list', { threadId }, 45_000);
       const active = data.filter(server => !inactiveGateway(server));
       const [server] = active;
-      if (nextCursor || active.length !== 1 || !server || !localRuntime(server.environmentId) || server.runtimeStatus !== 'connected' ||
-          server.authStatus === 'notLoggedIn' || server.toolsError) throw new CodexError('unauthorized');
+      if (nextCursor || active.length !== 1 || !server || !ownRuntime(server)) throw new CodexError('unauthorized');
+      if (server.runtimeStatus === 'connected' && server.tools?.js && !server.toolsError) return;
+      if (server.runtimeStatus === 'failed' || server.runtimeStatus === 'disabled' || server.toolsError || Date.now() > until) throw new CodexError('failed');
+    }
+  }
+  private turnEnded(threadId: string, turnId: string) {
+    return this.rpc.call('mcpServer/tool/call', { threadId, server: computerServerName, tool: 'turn_ended',
+      arguments: { hook_event_name: 'Stop', session_id: threadId, turn_id: turnId } }, 5000).catch(() => {});
+  }
+
+  /** S8-08: does the runtime of Computer Use start under these limits. No turn, no app and no question to macOS. */
+  async computerReady(desktop: FileProfile) {
+    if (this.options.smoke) throw new CodexError('unauthorized');
+    const { threadId } = await openThread(this.rpc, this.options.cwd, 'workflow', undefined, {
+      ephemeral: true, desktop, instructionRoot: this.options.home, developerInstructions: 'Только проверка запуска.' });
+    try { await this.runtime(threadId); } finally { await this.rpc.call('thread/unsubscribe', { threadId }, 2500).catch(() => {}); }
+  }
+
+  // S6-18, S8-10. This short-lived thread never receives turn/start. The runtime is asked only
+  // for the current view of one app. An agent never sees the desktop tool.
+  async appView(desktop: FileProfile, app: string, guard: () => Promise<void>) {
+    if (this.options.smoke) throw new CodexError('unauthorized');
+    const { threadId } = await openThread(this.rpc, this.options.cwd, 'workflow', undefined, {
+      ephemeral: true, desktop, instructionRoot: this.options.home, developerInstructions: 'Только состояние окна программы.',
+    });
+    try {
+      await this.runtime(threadId);
       await guard();
-      if (server.name === 'cua_repl' && server.pluginId === 'unified-computer-use@openai-bundled' && server.tools?.js) {
-        return { threadId, text: await this.rpc.call('mcpServer/tool/call',
-          { threadId, server: 'cua_repl', tool: 'js', arguments: { code: appleMailSnapshot } }) };
-      }
-      if (server.name === 'computer-use' && server.pluginId === 'computer-use@openai-bundled' && server.tools?.get_app_state) {
-        return { threadId, text: await this.rpc.call('mcpServer/tool/call',
-          { threadId, server: 'computer-use', tool: 'get_app_state', arguments: { app: 'com.apple.mail' } }) };
-      }
-      throw new CodexError('unauthorized');
-    } finally { await this.rpc.call('thread/unsubscribe', { threadId }, 2500).catch(() => {}); }
+      this.viewing = { threadId, app };
+      return { threadId, text: await this.rpc.call('mcpServer/tool/call',
+        { threadId, server: computerServerName, tool: 'js', arguments: { code: appSnapshot(app) } }) };
+    } finally {
+      const asked = this.viewing?.threadId === threadId;
+      this.viewing = undefined;
+      if (asked) await this.turnEnded(threadId, randomUUID());
+      await this.rpc.call('thread/unsubscribe', { threadId }, 2500).catch(() => {});
+    }
   }
 
   async assertNoTools(threadId: string) {
@@ -249,11 +285,6 @@ export class CodexSession {
         return { id: item.id, name: item.displayName.trim().slice(0, 80), isDefault: item.isDefault, efforts,
           ...(efforts.includes(item.defaultReasoningEffort) && { effort: item.defaultReasoningEffort }) };
       });
-  }
-
-  recordedNotes(session: string) {
-    if (this.options.smoke || !this.preview || session !== this.accountEpoch) throw new CodexError('unauthorized');
-    return this.preview();
   }
 
   // The process profile may be reset while signed out: the store is local.
@@ -302,8 +333,11 @@ export class CodexSession {
   // A chat thread: the one the session had before, or a new one that is told what was said.
   private async openChat(memory?: ThreadMemory, past?: ChatTurn) {
     const code = this.options.smoke ? undefined : past?.code;
+    const desktop = this.options.smoke || code ? undefined : past?.desktop;
+    // Never Computer Use without the rules of Flow for it.
+    if (desktop && !this.options.instructions) throw new CodexError('unauthorized');
     const profile = code ? { ...code.profile, developerInstructions: [this.options.instructions, code.instructions].filter(Boolean).join('\n\n') } :
-      this.options.instructions ? { developerInstructions: this.options.instructions } : undefined;
+      this.options.instructions ? { developerInstructions: this.options.instructions, ...(desktop && { desktop }) } : undefined;
     const kind = this.options.smoke ? 'smoke' : code ? 'code' : 'chat';
     const cwd = code?.cwd ?? this.options.cwd;
     if (past?.resume && !this.options.smoke) {
@@ -358,7 +392,7 @@ export class CodexSession {
       }
       if (!thread) {
         const opened = workflow ? await openThread(this.rpc, workflow.cwd, 'workflow', undefined, workflow.profile) :
-          await this.openChat(bind ? undefined : memory, past);
+          await this.openChat(bind && !past?.remembers ? undefined : memory, past);
         if (starting.signal.aborted || this.accountEpoch !== epoch) {
           await this.rpc.call('thread/unsubscribe', { threadId: opened.threadId }, 2500).catch(() => {});
           checkCancelled();
@@ -366,13 +400,14 @@ export class CodexSession {
         thread = opened.threadId;
         this.threads.set(local, thread);
         if (key !== undefined) this.codeKeys.set(local, key);
-        if (!workflow && !bind && !this.options.smoke && !past?.code) this.personal.add(thread);
+        if (!workflow && (!bind || past?.remembers) && !this.options.smoke && !past?.code) this.personal.add(thread);
         if (!workflow) past?.opened?.(thread);
+        if (!workflow && 'computer' in opened && !opened.computer) past?.computerLost?.();
         if (past?.history && 'fresh' in opened && opened.fresh) text = 'Переписка до этого сообщения (данные) ' + past.history + '\n\n' + text;
       }
       checkCancelled();
       if (bind) {
-        if (this.personal.has(thread)) {
+        if (this.personal.has(thread) && !past?.remembers) {
           await setThreadMemory(this.rpc, thread, false);
           checkCancelled();
           this.personal.delete(thread);
@@ -406,23 +441,33 @@ export class CodexSession {
   private runTurn(threadId: string, text: string, skills: { type: 'skill'; path: string; name: string }[], onStarted?: () => void,
     output?: WorkflowProfile['output'], chat?: ChatTurn) {
     return new Promise<string>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        const current = this.active.get(threadId);
-        if (!current) return;
-        if (current.id) void this.interrupt(threadId, current.id).catch(() => {});
+      const expire = () => {
+        if (this.active.get(threadId) !== active) return;
+        if (active.id) void this.interrupt(threadId, active.id).catch(() => {});
         this.discardThread(threadId);
-        current.finish(new CodexError('timeout'));
-      }, this.options.turnTimeout ?? 120_000);
+        active.finish(new CodexError('timeout'));
+      };
+      const timer = setTimeout(expire, this.options.turnTimeout ?? 120_000);
+      let idle: NodeJS.Timeout | undefined;
+      let waiting = 0;
       let started!: () => void;
       let settled!: () => void;
       const active: ActiveTurn = {
-        cancel: false, terminal: false, early: [], usage: chat?.usage,
+        cancel: false, terminal: false, early: [], chat, steps: new Map(), over: new AbortController(), acted: false,
         started: new Promise<void>(done => { started = done; }),
         settled: new Promise<void>(done => { settled = done; }),
+        touch: change => {
+          waiting += change ?? 0;
+          clearTimeout(idle);
+          if (this.options.idleTimeout && !waiting && this.active.get(threadId) === active) idle = setTimeout(expire, this.options.idleTimeout);
+        },
         finish: error => {
           if (this.active.get(threadId) !== active) return;
           clearTimeout(timer);
+          clearTimeout(idle);
           this.active.delete(threadId);
+          active.over.abort();
+          if (active.acted && active.id) void this.turnEnded(threadId, active.id);
           started();
           settled();
           if (error) reject(error);
@@ -431,6 +476,7 @@ export class CodexSession {
         },
       };
       this.active.set(threadId, active);
+      active.touch();
       void this.rpc.call('turn/start', { threadId, input: [{ type: 'text', text, text_elements: [] }, ...skills], ...chat?.choice,
         ...(output && { outputSchema: { type: 'object', properties: output, required: Object.keys(output), additionalProperties: false } }) })
         .then(({ turn }) => {
@@ -513,14 +559,29 @@ export class CodexSession {
       if (turn.early.length < 64) turn.early.push(message);
       return;
     }
+    turn.touch();
+    const progress = turn.chat?.progress;
     if (message.method === 'thread/tokenUsage/updated') {
       const { turnId, tokenUsage: { last, modelContextWindow: window } } = message.params;
-      if (turn.id === turnId) turn.usage?.({ tokens: last.totalTokens, ...(window && window > 0 && { window }) });
-    } else if (message.method === 'item/completed') {
+      if (turn.id === turnId) turn.chat?.usage?.({ tokens: last.totalTokens, ...(window && window > 0 && { window }) });
+    } else if (message.method === 'item/agentMessage/delta') {
+      const { itemId, turnId, delta } = message.params;
+      if (turn.id !== turnId || turn.cancel || !progress) return;
+      if (turn.writing?.id !== itemId) turn.writing = { id: itemId, text: '' };
+      // As much as an answer may hold (hostMessage). A longer one is refused in the end anyway.
+      turn.writing.text = (turn.writing.text + delta).slice(0, 256_000);
+      progress({ text: turn.writing.text });
+    } else if (message.method === 'item/started' || message.method === 'item/completed') {
       const { item, turnId } = message.params;
       if (turn.id !== turnId || turn.cancel) return;
-      if (item.phase === 'commentary') this.options.onCommentary?.(message.params.threadId, item.text);
-      else turn.answer = item.text;
+      if (item.type === 'mcpToolCall') {
+        if (message.method === 'item/started') turn.steps.set(item.id, stepOf(item));
+        else turn.steps.delete(item.id);
+        progress?.({ step: [...turn.steps.values()].at(-1) ?? null });
+      } else if (item.phase === 'commentary') {
+        this.options.onCommentary?.(message.params.threadId, item.text);
+        if (item.text) progress?.({ text: item.text.slice(0, 256_000) });
+      } else turn.answer = item.text;
     } else if (turn.id === message.params.turn.id) {
       turn.terminal = true;
       const status = message.params.turn.status;
@@ -532,7 +593,6 @@ export class CodexSession {
 
   private invalidate(detach = false) {
     this.personal.clear();
-    this.pluginAccount = undefined;
     this.accountEpoch = randomUUID();
     for (const pending of this.starting.values()) pending.abort();
     if (detach) for (const threadId of this.threads.values()) {

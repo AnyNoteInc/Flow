@@ -1,0 +1,17 @@
+/* S8-02: the colours of code, one set for answers, files and the editor, which reads the variables in its shadow root. */
+:root {
+  --code-keyword: var(--primary);
+  --code-string: var(--success);
+  --code-number: var(--warning);
+  --code-type: var(--md-sys-color-tertiary);
+  --code-comment: var(--muted);
+  --code-error: var(--error);
+}
+.tok-keyword, .tok-macroName, .tok-heading { color: var(--code-keyword); }
+.tok-string, .tok-string2, .tok-url, .tok-inserted { color: var(--code-string); }
+.tok-number, .tok-atom, .tok-bool, .tok-literal, .tok-labelName { color: var(--code-number); }
+.tok-typeName, .tok-className, .tok-namespace, .tok-propertyName, .tok-link { color: var(--code-type); }
+.tok-comment, .tok-meta { color: var(--code-comment); }
+.tok-comment, .tok-emphasis { font-style: italic; }
+.tok-strong, .tok-heading { font-weight: 650; }
+.tok-invalid, .tok-deleted { color: var(--code-error); }

@@ -37,7 +37,7 @@ export const shortcutDefaults = { jump: 'K', inbox: 'I' } as const;
 export const fileArea = z.enum(['agents', 'skills', 'packages', 'mcp', 'workflows', 'exports']);
 export const systemPreview = z.enum(['notification', 'startup', 'close']);
 export const previewResult = z.enum(['notify', 'start', 'tray', 'quit', 'none']);
-export const noticeKind = z.enum(['inbox', 'watch', 'example']);
+export const noticeKind = z.enum(['inbox', 'watch', 'update', 'example']);
 /**
  * What the system did with «Запуск при входе» (S6-04): on, waiting for the user's approval in the
  * login items, off, refused, or not available in this build (development, test profile).

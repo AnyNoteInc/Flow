@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button, Card } from '@flow/design-system'
-import type { AssistantReply, VersionedWorkflow, WorkflowChatLink, WorkflowTestReport } from '@flow/shared'
-import { Bot, CheckCircle2, Inbox, Spline, Eye } from './icons'
+import { Button, Card, Textarea } from '@flow/design-system'
+import type { AssistantReply, GraphRevision, WorkflowChatLink, WorkflowDocument, WorkflowTestReport } from '@flow/shared'
+import { CheckCircle2, Inbox, Sparkle, Spline, Eye } from './icons'
+import { Markdown } from './markdown'
+import { useOwnerGeneration } from './owner'
 import { workflowLink } from './routes'
-import { TestReport } from './workflow-test'
+import { SidePanel } from './side-panel'
+import { stepNames, TestReport } from './workflow-test'
 
 export function WorkflowLinks({ links }: { links: WorkflowChatLink[] }) {
-  return <div className="workflow-links">
+  return links.length > 0 && <div className="workflow-links">
     {links.map((item, i) => item.kind === 'watch' ?
       <a key={i} href={'#/watches?id=' + item.watchId}><Eye size={18} />Открыть наблюдение</a> : item.kind === 'decision' ?
       <a key={i} href={'#/inbox?item=' + item.cardId}><Inbox size={18} />Решение во «Входящих»</a> :
@@ -18,86 +21,62 @@ export function WorkflowLinks({ links }: { links: WorkflowChatLink[] }) {
 }
 
 export function WorkflowReportPage({ id, test, revision }: { id: string; test: string; revision: number }) {
-  const [report, result] = useState<{ value: WorkflowTestReport; fromMessage: boolean } | null>()
+  const [report, result] = useState<{ value: WorkflowTestReport; names: ReadonlyMap<string, string> } | null>()
   useEffect(() => {
     const api = window.flow
     if (!api) return
     let current = true
     void api.workflows.version({ id, revision }).then(async version => {
       const value = await api.workflows.lastTest({ id, version: { revision, digest: version.digest } })
-      if (current) result(value?.testId === test ? { value, fromMessage: version.graph.trigger.kind === 'message' } : null)
+      if (current) result(value?.testId === test ? { value, names: stepNames(version.graph) } : null)
     }).catch(() => { if (current) result(null) })
     return () => { current = false }
   }, [id, test, revision])
   return <>
-    <a href={workflowLink(id)}>К текущей схеме</a>
-    {report ? <TestReport {...report} /> : report === null ?
-      <p role="alert">Этот отчёт недоступен. На схеме можно повторить проверку.</p> : <p>Открываем отчёт…</p>}
+    <a href={workflowLink(id)}>Открыть процесс</a>
+    {report ? <Card><TestReport {...report} /></Card> : report === null ?
+      <p role="alert">Этот отчёт больше не относится к процессу. Проверьте процесс ещё раз на его странице.</p> : <p>Открываем отчёт…</p>}
   </>
 }
 
-export function WorkflowAssistant({ draft, busy, setBusy, refreshed, canRun, live = false }: {
-  draft: VersionedWorkflow; live?: boolean; canRun: boolean; busy: boolean; setBusy: (value: boolean) => void; refreshed: () => void
+/** «Изменить с Codex»: the person says what to change, Codex writes it into the draft, checks it and asks to publish. */
+export function WorkflowAssistant({ graph, flush, asking, setAsking, canRun, live, close }: {
+  graph: WorkflowDocument; flush: () => Promise<GraphRevision | undefined>; asking: boolean; setAsking: (value: boolean) => void
+  canRun: boolean; live: boolean; close: () => void
 }) {
-  const conversation = draft.graph.nodes.some(node => node.type === 'communicate')
-  const [expanded, toggle] = useState(false)
   const [text, setText] = useState(live ? '' : 'Добавь проверку сводки')
   const [reply, setReply] = useState<AssistantReply>()
-  const [error, setError] = useState(false)
-  const [generation, setGeneration] = useState<number>()
-  const serial = useRef(0)
-  useEffect(() => {
-    const api = window.flow
-    if (!api) return
-    let received = false
-    let current: number | undefined
-    function update(value: number) {
-      if (value === current) return
-      current = value
-      serial.current++
-      setGeneration(current)
-      setText(live ? '' : 'Добавь проверку сводки')
-      setReply(undefined)
-      setError(false)
-    }
-    const stop = api.on('chat.changed', info => { received = true; update(info.generation) })
-    void api.chat.state('main').then(info => { if (!received) update(info.generation) }, () => { if (!received) setError(true) })
-    return () => { received = true; serial.current++; stop() }
-  }, [live])
+  const [error, setError] = useState('')
+  const generation = useOwnerGeneration()
+  const alive = useRef(true)
+  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
+  // Another account sees neither the question nor the answer of the last one.
+  useEffect(() => { setReply(undefined); setError('') }, [generation])
   async function request(message = text) {
-    if (busy || generation === undefined || !message.trim() || !window.flow) return
-    const ticket = serial.current
-    setBusy(true)
+    if (asking || generation === undefined || !message.trim() || !window.flow) return
+    setAsking(true)
     setReply(undefined)
-    setError(false)
-    const { revision, digest, graph } = draft
+    setError('')
     try {
-      const value = await window.flow.workflows.assist({ generation, id: graph.id, version: { revision, digest }, text: message.trim() })
-      if (ticket !== serial.current) return
-      setReply(value)
-      refreshed()
-    } catch { if (ticket === serial.current) setError(true) }
-    finally { setBusy(false) }
+      const version = await flush()
+      if (!version) return setError('Сначала заполните отмеченные поля: Codex работает с сохранённым черновиком.')
+      const value = await window.flow.workflows.assist({ generation, id: graph.id, version, text: message.trim() })
+      if (alive.current) { setReply(value); if (live) setText('') }
+    } catch { if (alive.current) setError('Codex не ответил. Проверьте вход в ChatGPT и повторите.') }
+    finally { setAsking(false) }
   }
-  return <section className="workflow-help">
-    <Button variant="tonal" aria-expanded={expanded} onClick={() => toggle(!expanded)}>
-      <Bot size={20} />Помощник схемы</Button>
-    {expanded && <Card>
-      <h3>{conversation ? 'Проверка схемы ответа' : 'Изменить с Codex'}</h3>
-      <p>{live ? 'Правки попадают в черновик' : 'Тестовая запись'} · Только этот процесс · Память выключена</p>
-      {conversation ?
-        <Button variant="primary" disabled={busy || generation === undefined}
-          onClick={() => void request('Проверь схему ответа на сообщение')}>Проверить черновик с Codex</Button> :
-        <form onSubmit={event => { event.preventDefault(); void request() }}>
-          <input className="flow-field" aria-label="Правка схемы" placeholder={live ? 'Что изменить в процессе?' : undefined} value={text} onChange={event => setText(event.target.value)}
-            maxLength={2000} disabled={busy} />
-          <Button type="submit" variant="primary" disabled={generation === undefined || busy || !text.trim()}>Предложить правку</Button>
-        </form>}
-      {canRun && <Button disabled={busy || generation === undefined}
-        onClick={() => void request('Запусти утверждённую сводку')}>Запросить запуск через Codex</Button>}
-      {busy && <p role="status">Codex обрабатывает запрос…</p>}
-      {error && <p role="alert">Не удалось выполнить запрос. Проверьте версию и права помощника.</p>}
-      {reply && <><p role="status">{reply.text}</p><WorkflowLinks links={reply.links} /></>}
-    </Card>}
-  </section>
+  return <SidePanel title="Изменить с Codex" icon={<span className="workflow-tile-icon"><Sparkle size={20} /></span>} close={close}
+    note="Codex поправит черновик этого процесса. Опубликовать правки сможете только вы.">
+    <form className="step-panel workflow-help" onSubmit={event => { event.preventDefault(); void request() }}>
+      {generation === undefined ? <p>Для этого нужен вход в ChatGPT. <a href="#/extensions/connections">Войти</a></p> : <>
+        <Textarea aria-label="Что изменить" placeholder="Например: добавь агента, который проверит план" rows={4} value={text} maxLength={2000} readOnly={asking} autoFocus
+          onChange={event => setText(event.target.value)} />
+        <div className="workflow-actions"><Button type="submit" variant="primary" disabled={asking || !text.trim()}>Изменить</Button>
+          {canRun && !live && <Button disabled={asking} onClick={() => void request('Запусти утверждённую сводку')}>Запросить запуск через Codex</Button>}</div>
+      </>}
+      {asking && <p role="status">Codex работает над процессом…</p>}
+      {error && <p role="alert">{error}</p>}
+      {reply && <><div role="status"><Markdown text={reply.text} /></div><WorkflowLinks links={reply.links} /></>}
+    </form>
+  </SidePanel>
 }

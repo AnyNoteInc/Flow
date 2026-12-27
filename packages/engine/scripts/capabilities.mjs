@@ -58,8 +58,8 @@ function freePort() {
     });
   });
 }
-async function start(editor) {
-  const profile = join(home, editor ? 'editor' : 'test');
+async function start() {
+  const profile = join(home, 'test');
   await mkdir(join(profile, '.n8n'), { mode: 0o700, recursive: true });
   await mkdir(join(profile, 'tmp'), { mode: 0o700 });
   const vault = { get: async () => undefined, put: async (_name, value) => { secrets.add(value); } };
@@ -72,8 +72,8 @@ async function start(editor) {
   const base = 'http://127.0.0.1:' + port;
   origins.add(base);
   const env = { ...n8nEnvironment(profile, runtime, 1, port, broker),
-    N8N_DISABLE_UI: String(!editor), N8N_MCP_MANAGED_BY_ENV: 'true', N8N_MCP_ACCESS_ENABLED: String(!editor),
-    N8N_MCP_PREFERENCES_ENABLED: 'false', N8N_MCP_BUILDER_ENABLED: String(!editor) };
+    N8N_MCP_MANAGED_BY_ENV: 'true', N8N_MCP_ACCESS_ENABLED: 'true',
+    N8N_MCP_PREFERENCES_ENABLED: 'false', N8N_MCP_BUILDER_ENABLED: 'true' };
   const child = spawn(runtime.node, ['-e', launcher], {
     env, cwd: resolve('.turbo/runtime'), windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
   });
@@ -121,7 +121,7 @@ function graph(name) {
   ], connections: { Receive: { main: [[{ node: 'Result', type: 'main', index: 0 }]] } } };
 }
 async function probe() {
-  const lab = await start(false);
+  const lab = await start();
   const { api, request, rest } = lab;
   phase = 'credentials';
   const unauthorized = await request('/mcp-server/http', 'POST', {});
@@ -194,36 +194,13 @@ async function probe() {
   assert.equal(changed.structuredContent.nodesModified[0].name, 'Receive');
   console.log('Version diff detects parameters and omits layout-only changes');
   assert.notEqual(first.versionId, change.versionId);
-  phase = 'editor';
-  const edit = await start(true);
-  const root = await edit.request('/', 'GET');
-  const html = await root.text();
-  assert.equal(root.status, 200);
-  assert.ok(html.includes('<html') && html.includes('<script'));
-  const restricted = await edit.request('/mcp-server/http', 'POST', {});
-  assert.equal(restricted.status, 404);
-  await restricted.body?.cancel();
-  const clone = await edit.api.request('POST', 'workflows', draft);
-  assert.equal(clone.active, false);
-  assert.notEqual(clone.id, created.id);
-  assert.equal((await edit.api.request('GET', 'workflows')).data.length, 1);
-  draft.nodes[1].position[0] = 450;
-  await edit.api.request('PUT', 'workflows/' + clone.id, draft);
-  const original = await api.request('GET', resource);
-  assert.equal(original.active, false);
-  assert.equal(original.nodes[1].position[0], 360);
-  assert.equal((await edit.api.request('GET', 'workflows/' + clone.id)).nodes[1].position[0], 450);
-  const page = await edit.request('/workflow/' + clone.id, 'GET');
-  assert.equal(page.status, 200);
-  await page.body?.cancel();
-  console.log('Separate editor profile and independent draft round trip OK');
 }
 try {
   console.log('n8n', version);
   await probe();
-  assert.ok(sessions >= 4);
+  assert.ok(sessions >= 2);
   await checkStorage(home);
-  console.log('No plaintext test credentials in either profile');
+  console.log('No plaintext test credentials in the profile');
 } catch (error) {
   // Avoid assertion payloads, tokens and raw responses in CI output.
   console.error('n8n capability check failed:', phase, error.status ?? error.code ?? 'unknown');

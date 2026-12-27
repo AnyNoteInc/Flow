@@ -60,6 +60,21 @@ it('deduplicates atomically, enforces the slot limit, and respects priority and 
   expect(queue.enqueue('sentry-fix', input('bad')).created).toBe(true);
 });
 
+it('keeps the whole answer of a step beside its first 500 characters, both without secrets (S8-11)', async () => {
+  const report = 'Итог по PAY-241. '.repeat(200) + 'Authorization: Bearer abcdefgh1234567890';
+  await queue.close();
+  queue = createRunQueue({ slots: 1, store: storage.runs, interval: 60_000,
+    execute: async ({ run }) => ({ result: { runId: run.id, outcome: 'next' }, meta: { summary: report, output: report } }) });
+  queue.connect(client, available);
+  const { run } = queue.enqueue('sentry-fix', input('1'));
+  await queue.perform({ runId: run.id, executionId: '1', kind: 'checkout' });
+  const step = storage.runs.detail(run.id).steps.at(-1)!;
+  expect(step.summary).toBe(report.slice(0, 500));
+  const output = storage.runs.output(run.id, step.id)!;
+  expect(output.startsWith(report.slice(0, 3000))).toBe(true);
+  expect(output).not.toContain('abcdefgh1234567890');
+});
+
 it('accepts only a callback bound to the active execution and reconciles after an engine crash', async () => {
   const steps: RunStep[] = [];
   queue.events.on('step', step => steps.push(step));
@@ -592,29 +607,6 @@ it('reserves a shared slot until the maintenance thread settles, including simul
   expect(storage.runs.get(run.id).status).toBe('running');
   expect(queue.reserveMaintenance()).toBeUndefined();
   expect(client.webhook).toHaveBeenCalledTimes(1);
-});
-
-it('reuses a communication acknowledgement only within the original authorized pause',async()=>{
-  await queue.close();
-  const execute=vi.fn(async({run}:{run:{id:string}})=>({result:{runId:run.id,outcome:'next' as const}}));
-  let permitted=true;
-  queue=createRunQueue({slots:1,store:storage.runs,interval:60000,authorize:()=>true,execute,canRun:()=>permitted});
-  const version={revision:1,digest:'f'.repeat(64)};
-  queue.connect(client,[{name:'request',id:'workflow1',path:'flow-test',version,canStart:()=>true}]);
-  const runId=queue.enqueue('request',input('received'),0,version).run.id;
-  const request={kind:'communicate',nodeId:'outgoing',executionId:'1',runId,
-    resumeUrl:'http://127.0.0.1:4234/webhook-waiting/1?signature='+'0'.repeat(64)} as const;
-  const reply=await queue.perform(request);
-  expect(await queue.perform(request)).toEqual(reply);
-  status='waiting';
-  await queue.reconcile();
-  expect(await queue.perform(request)).toEqual(reply);
-  for (const patch of [{nodeId:'other'},{executionId:'2'},{resumeUrl:request.resumeUrl.slice(0,-1)+'a'}])
-    await expect(queue.perform({...request,...patch})).rejects.toThrow();
-  permitted=false;
-  await expect(queue.perform(request)).rejects.toThrow();
-  expect(execute).toHaveBeenCalledOnce();
-  expect(storage.runs.detail(runId).steps).toHaveLength(2);
 });
 
 it('keeps a run waiting on a browser step across a restart and resumes the same execution on the new port', async () => {

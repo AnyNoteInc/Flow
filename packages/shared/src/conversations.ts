@@ -1,5 +1,5 @@
 import { codexEffort, codexModel } from './preferences.ts';
-import { repositoryBranch, repositoryCommit, repositoryRef } from './repositories.ts';
+import { localBranchName, repositoryCommit, repositoryRef } from './repositories.ts';
 import { z } from 'zod';
 import { editableWorkflowId, graphRevision, plainInstruction, workflowLinks } from './workflows.ts';
 
@@ -12,7 +12,7 @@ export const chatRoute = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('mcp') }),
   /** S7-11: a session in a branch of the person's own repository, in its working copy. */
   // S7-11: a session in Flow's branch of the person's own repository. The names are for showing; the core checks them.
-  z.strictObject({ kind: z.literal('branch'), branch: z.uuid(), name: repositoryBranch, repository: z.string().min(1).max(255) }),
+  z.strictObject({ kind: z.literal('branch'), branch: z.uuid(), name: localBranchName, repository: z.string().min(1).max(255) }),
 ]);
 export const chatRouteOption = chatRoute.options[3].extend({ name: plainInstruction.max(100) });
 export const sampleQuestion = 'Почему возврат не проходит после удаления заказа?';
@@ -21,7 +21,15 @@ export const citation = z.strictObject({ file: questionFile, line: z.int().min(1
 export const questionAnswer = z.strictObject({ text: plainInstruction, references: z.array(citation).min(1).max(8) });
 export const sourceExcerpt = citation.extend({ start: z.int().positive(), lines: z.array(z.string().max(300)).max(15) });
 export const chatMessage = z.strictObject({ role: z.enum(['user', 'assistant']), text: z.string().min(1).max(256_000),
+  /** S8-07: the core wrote it to the agent after the person decided on a card; nobody typed it. */
+  decision: z.literal(true).optional(),
+  /** S8-08: the core's own word about a card or a program: a card that ran out, a program closed to the agent. */
+  notice: z.literal(true).optional(),
   commit: repositoryCommit.optional(), links: workflowLinks.optional(), references: questionAnswer.shape.references.optional() });
+/** S8-07: the tool the agent is using now. `title` is what the agent says the call is for: its words, shown as such. */
+export const chatStep = z.strictObject({ server: z.string().min(1).max(100), tool: z.string().min(1).max(100), title: z.string().min(1).max(200).optional() });
+/** What the open turn shows while it runs: the text written so far and the step. */
+export const chatProgress = z.strictObject({ text: z.string().max(256_000).optional(), step: chatStep.optional() });
 export const historyItem = z.strictObject({
   id: z.uuid(), route: chatRoute, updatedAt: z.iso.datetime(), title: z.string().max(140),
   pinned: z.boolean(), archived: z.boolean(),
@@ -58,6 +66,8 @@ export type ChatRoute = z.infer<typeof chatRoute>;
 export type ChatRouteOption = z.infer<typeof chatRouteOption>;
 export type Citation = z.infer<typeof citation>;
 export type ChatMessage = z.infer<typeof chatMessage>;
+export type ChatStep = z.infer<typeof chatStep>;
+export type ChatProgress = z.infer<typeof chatProgress>;
 export type HistoryItem = z.infer<typeof historyItem>;
 export type HistoryFilter = z.infer<typeof historyFilter>;
 export type SessionChange = z.infer<typeof sessionChange>;

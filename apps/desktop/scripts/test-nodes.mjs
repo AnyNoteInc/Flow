@@ -171,7 +171,8 @@ try {
   const version = { revision: 1, digest: 'c'.repeat(64) };
   const copy = await importVersion(api, { graph: replyGraph, ...version });
   await setVersionActive(api, copy.id, true);
-  const branchesTaken = [];
+  const branchesTaken = [], agentSteps = [];
+  let parks = false;
   queue = createRunQueue({
     store: storage.runs, slots: 1, interval: 150,
     authorize({ request, previous }) {
@@ -180,7 +181,9 @@ try {
     },
     async execute({ request }) {
       if (request.response) branchesTaken.push(request.response);
-      return { result: { runId: request.runId, outcome: 'next' } };
+      // S8-06: an agent whose call on a server waits for the person parks its execution.
+      if (request.kind === 'agent') agentSteps.push(request.nodeId);
+      return { result: { runId: request.runId, outcome: request.kind === 'agent' && parks ? 'waiting' : 'next' } };
     },
   });
   queue.connect(api, [{ ...copy, canStart: () => true }]);
@@ -196,6 +199,16 @@ try {
   }
   assert.deepEqual(branchesTaken, ['reply', 'timeout']);
   assert.equal(signatures.size, 3);
+  parks = true;
+  const parked = queue.enqueue(copy.name, { source: 'manual', key: randomUUID(), project: 'billing-api',
+    title: 'Тест вызова на сервере', time: new Date().toISOString() }, 0, version).run.id;
+  await sleepUntil(() => storage.runs.get(parked).status === 'waiting' && storage.runs.activeStep(parked).kind === 'agent', 15);
+  parks = false;
+  queue.resume(parked, () => storage.runs.resume(parked, { summary: 'Готово после решения' }));
+  await sleepUntil(() => storage.runs.get(parked).status === 'waiting' && storage.runs.activeStep(parked).kind === 'wait', 15);
+  assert.equal(agentSteps.length, 3);
+  assert.equal(storage.runs.detail(parked).steps.find(item => item.kind === 'agent').summary, 'Готово после решения');
+  assert.equal(signatures.size, 4);
   console.log('Verified custom nodes, separate replay threads, review loop, native wait/resume and cleanup');
 } finally {
   await queue?.close();

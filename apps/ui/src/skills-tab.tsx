@@ -1,10 +1,9 @@
 import { useEffect } from 'react'
-import { Button, Card } from '@flow/design-system'
+import { Button, Card, Empty } from '@flow/design-system'
 import type { AuthStatus, ProfileRow } from '@flow/shared'
 import { DetailBlock, ExtensionLayout, UsageList, pickItem, useChosen, useExtensionUsage, type ExtensionItem } from './extension-layout'
 import { useOwnerGeneration } from './owner'
-import { ProfileBody, identity, profileLabels, useProfileBrowser } from './profile-editor'
-import { originNames } from './team-settings'
+import { ProfileBody, identity, originNames, profileLabels, useProfileBrowser, useProjectFilter } from './profile-editor'
 import './profile-editor.css'
 import './settings.css'
 
@@ -21,14 +20,15 @@ export function SkillsTab({ account }: { account?: AuthStatus }) {
   const generation = useOwnerGeneration()
   const replay = account?.mode === 'replay'
   const [chosen, choose] = useChosen()
-  const browser = useProfileBrowser(replay ? generation : undefined, undefined, chosen, choose, 'skill')
+  const { project, control } = useProjectFilter(replay ? generation : undefined)
+  const browser = useProfileBrowser(replay ? generation : undefined, project, chosen, choose, 'skill')
   const { usage, usersOf } = useExtensionUsage(generation)
   const rows = browser.list?.rows.filter(row => row.kind === 'skill') ?? []
   const names = [...new Set([...rows.map(row => row.name), ...usage?.skills.map(skill => skill.name) ?? []])].sort((a, b) => a.localeCompare(b))
   const items: ExtensionItem[] = names.map(name => {
     const row = rows.find(item => item.name === name)
     return { id: skillId(name), name, state: row ? profileLabels[row.status] : 'Загружен в Codex',
-      detail: row ? originNames[row.origin.kind] : 'skills/', users: usage?.skills.find(skill => skill.name === name)?.users }
+      detail: row && originNames[row.origin.kind], users: usage?.skills.find(skill => skill.name === name)?.users }
   })
   const item = browser.draft ? undefined : pickItem(items, chosen)
   const row = rows.find(entry => item && identity(entry) === item.id)
@@ -37,18 +37,19 @@ export function SkillsTab({ account }: { account?: AuthStatus }) {
   const known = !chosen || (browser.loadedFor === chosen && !rows.some(entry => identity(entry) === chosen))
   const fallback = replay && known && item && row && item.id !== chosen && !browser.draft ? item.id : undefined
   useEffect(() => { if (fallback) choose(fallback) }, [fallback])
-  const actions = replay && !browser.draft && <Button variant="text" disabled={browser.busy} onClick={() => browser.create('skill')}>Новый скилл</Button>
+  const actions = replay && !project && !browser.draft && <Button variant="text" disabled={browser.busy} onClick={() => browser.create('skill')}>Новый скилл</Button>
+  if (!replay && !items.length && usage) return <Card><Empty>Скиллов пока нет. Положите их в папку skills/ «Потока», и агенты смогут ими пользоваться.</Empty></Card>
   return <div className="preferences preferences-standalone">
     <Card className="preferences-form">
-      <header><h2>Скиллы</h2><small>skills/</small></header>
+      {control}
       <ExtensionLayout label="Скиллы" items={items} selected={item?.id} actions={actions}
         choose={id => { if (id !== item?.id) browser.pick(id) }}
-        empty={<p>{usage || browser.list ? 'Скиллов пока нет. Они загружаются из папки skills/.' : 'Загружаем скиллы…'}</p>}>
+        empty={<Empty>Загружаем скиллы…</Empty>}>
         {browser.draft ? <div className="profile-editor"><ProfileBody browser={browser} /></div> : item ? <div className="profile-editor">
           <header><h3>{item.name}</h3></header>
           <DetailBlock title="Состояние">
             {row ? <>
-              <ProfileBody browser={browser} only={item.id} />
+              <ProfileBody browser={browser} project={project} only={item.id} />
               {!card && !browser.error && <p className="extension-quiet">Читаем скилл…</p>}
             </> : <p>Загружен в Codex из <code>skills/{item.name}/SKILL.md</code>. В пилоте скиллы только просматриваются.</p>}
           </DetailBlock>
@@ -61,7 +62,6 @@ export function SkillsTab({ account }: { account?: AuthStatus }) {
           </DetailBlock>
         </div> : <p className="extension-quiet">Выберите скилл.</p>}
       </ExtensionLayout>
-      {!replay && <p className="preference-caption">Скиллы добавляются файлами в папку <code>skills/</code> «Потока».</p>}
     </Card>
   </div>
 }

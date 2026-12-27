@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parse, stringify } from 'smol-toml';
+import { stringify } from 'smol-toml';
 import { stringify as yaml } from 'yaml';
 import { deniedApps, settingsDefaults, skillHeader, type SettingsValues, type ThreadMemory } from '@flow/shared';
-import { catalogRoot, verifiedComputerPlugin } from './installed-plugin.js';
 import type { createConfigService } from './index.js';
 
 type Sources = Pick<ReturnType<typeof createConfigService>, 'report' | 'get'>;
@@ -104,39 +103,21 @@ function syncInstructions(codex: string, sources?: Sources) {
   }
 }
 
-// Keep precisely the app-server registrations created by the approved installer.
-// Never merge arbitrary TOML commands, environment variables or third-party MCP servers.
-function managedPlugin(codex: string) {
-  const config = join(codex, 'config.toml');
-  const name = verifiedComputerPlugin(codex);
-  if (!name) return {};
-  const root = catalogRoot(realpathSync(codex));
-  const current = lstatSync(config, { throwIfNoEntry: false });
-  if (!current?.isFile() || current.nlink !== 1 || current.size > 1024 * 1024) return {};
-  let previous;
-  try { previous = parse(readFileSync(config, 'utf8')); }
-  catch { return {}; }
-  const markets = previous.marketplaces;
-  if (!markets || typeof markets !== 'object' || !('openai-bundled' in markets)) return {};
-  const source = markets['openai-bundled'];
-  if (!source || typeof source !== 'object' || !('source' in source) ||
-      (source.source !== root && source.source !== catalogRoot(codex))) return {};
-  const plugins: Record<string, { enabled: boolean }> = {};
-  for (const key of [name + '@openai-bundled']) {
-    const list = previous.plugins;
-    if (!list || typeof list !== 'object' || Array.isArray(list) || list instanceof Date) continue;
-    const plugin = list[key];
-    if (plugin && typeof plugin === 'object' && 'enabled' in plugin && typeof plugin.enabled === 'boolean') {
-      plugins[key] = { enabled: plugin.enabled };
-    }
+/** Until S8-08 Flow copied the plugin of OpenAI here. Nothing loads these copies any more. */
+function dropPluginCopies(codex: string) {
+  for (const folder of ['plugins', 'plugins/cache', 'plugins/cache/openai-bundled', '.tmp', '.tmp/bundled-marketplaces']) {
+    const path = join(codex, folder);
+    const info = lstatSync(path, { throwIfNoEntry: false });
+    if (!info) continue;
+    // Only a folder in its place: a link leads to something Flow did not put here.
+    if (!info.isDirectory()) return;
+    if (folder.endsWith('openai-bundled') || folder.endsWith('bundled-marketplaces')) rmSync(path, { recursive: true, force: true });
   }
-  return { marketplaces: { 'openai-bundled': { source_type: 'local', source: root } }, plugins };
 }
 
 type Memory = { enabled: boolean; external: boolean; minimumRemaining: number };
-function codexSettings(memory: Memory, options: { smoke?: boolean; port?: number; computer: boolean; managed: object; ownApps?: readonly string[] }) {
+function codexSettings(memory: Memory, options: { smoke?: boolean; port?: number; ownApps?: readonly string[] }) {
   return stringify({
-    ...options.managed,
     cli_auth_credentials_store: options.smoke ? 'ephemeral' : 'keyring',
     mcp_oauth_credentials_store: 'keyring',
     check_for_update_on_startup: false,
@@ -150,10 +131,11 @@ function codexSettings(memory: Memory, options: { smoke?: boolean; port?: number
       view_image: false, multi_agent: false, goals: false, model_catalog_lookup: false,
       shell_tool: false, unified_exec: false, shell_snapshot: false, hooks: false,
       external_agent_memory_import: false, apps: false, memories: memory.enabled,
-      plugins: options.computer, computer_use: options.computer,
+      // Computer Use is a server Flow starts for one conversation (computer-runtime.ts), never a plugin of Codex (S8-08).
+      plugins: false, computer_use: false,
     },
     // S7-13: computer use never acts on Flow: its windows hold the Inbox, the terminals and the signed-in browser.
-    // Written in every profile, also where computer use is off, so that no later switch can leave it out.
+    // The core refuses it itself (S8-08); this holds should Codex ever bring its own Computer Use into a profile.
     computer_use: { macos: { bundle_ids: Object.fromEntries(deniedApps(options.ownApps).map(id => [id, 'deny'])) } },
     memories: {
       generate_memories: memory.enabled,
@@ -190,9 +172,8 @@ export function prepareCodex(home: string, options: ProfileOptions = {}) {
   const memory = chatMemory(options.memory, options.smoke);
   const port = gatewayPort(options);
   syncInstructions(codex, options.smoke ? undefined : options.sources);
-  write(codex, 'config.toml', codexSettings({ ...memory, external: !memory.disableOnExternalContext }, {
-    smoke: options.smoke, port, computer: !options.smoke, managed: !options.smoke ? managedPlugin(codex) : {}, ownApps: options.ownApps,
-  }));
+  write(codex, 'config.toml', codexSettings({ ...memory, external: !memory.disableOnExternalContext }, { smoke: options.smoke, port, ownApps: options.ownApps }));
+  dropPluginCopies(codex);
   return { home: codex, profile, cwd };
 }
 
@@ -209,7 +190,7 @@ export function prepareCodexRuns(home: string, options: ProfileOptions = {}) {
   syncInstructions(codex, options.sources);
   const { minimumRemaining } = chatMemory(options.memory);
   write(codex, 'config.toml', codexSettings({ enabled: true, external: true, minimumRemaining }, {
-    port: gatewayPort(options), computer: false, managed: {}, ownApps: options.ownApps,
+    port: gatewayPort(options), ownApps: options.ownApps,
   }));
   return { home: codex };
 }
@@ -234,8 +215,8 @@ export function memoryFolder(home: string, fixtureOwner?: string) {
   }
   const codex = join(home, 'state', 'codex');
   for (const dir of [home, join(home, 'state'), codex]) directory(dir);
-  const legacy = join(codex, 'memories');
-  const path = lstatSync(legacy, { throwIfNoEntry: false }) ? legacy : join(codex, 'memories_v2');
+  const present = (name: string) => !!lstatSync(join(codex, name), { throwIfNoEntry: false });
+  const path = join(codex, !present('memories_v2') && present('memories') ? 'memories' : 'memories_v2');
   directory(path);
   return path;
 }

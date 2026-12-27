@@ -1,41 +1,47 @@
-import { commRequests,commRef } from './comms.ts';
-import { portableCollections, transferName, importPreview, importChoice, importReport } from './transfer.ts';
-import { editExternalPermission, toolCard, toolChoice, toolMatrix } from './tool-access.ts';
-import { serverAuthentication, serverDecision, serverDirectory, serverImports } from './trust.ts';
-import { repositoryBranch, repositoryCommit, repositoryRef, repositoryRegistry, repositorySave } from './repositories.ts';
-import { localFolderAdded, localFolderRef, localFolders, localNodeRef, localRepository } from './local-folders.ts';
+import { portableCollections, transferName, transferRefusal, importPreview, importChoice, importReport } from './transfer.ts';
+import { editServerRights, maxToolCards, toolCard, toolChoice, toolMatrix, toolOutcome } from './tool-access.ts';
+import { serverAction, serverActions, serverAuthentication, serverDirectory, serverInspection, serverKeyInput, serverOutcome, serverSave, serverText } from './trust.ts';
+import { repositoryCommit, repositoryRef, repositoryRegistry, repositorySave } from './repositories.ts';
+import { localFolderAdded, localFolderRef, localFolders, localNodeRef, localRepository, localCommitId } from './local-folders.ts';
 import {
-  branchCommitInput, branchFile, branchFolder, branchListing, branchPath, branchPushCard, branchPushDecision, branchPushOutcome, branchSave,
-  fileVersion, localBranchRef, localBranchesResult, maxEditedFile,
+  branchChanges, branchCommitInput, branchFile, branchFolder, branchListing, branchPath, branchPushCard, branchPushDecision, branchPushOutcome, branchSave, commandKind,
+  fileVersion, localAuthor, localBranchRef, localBranchesResult, maxEditedFile, repositoryCommands,
 } from './local-branches.ts';
+import {
+  commandHints, commitChanges, commitPage, foundFiles, gitPath, knownBranches, maxCommits, repositoryActivity, repositoryFile, repositoryListing,
+  repositoryStats, viewAnswer,
+} from './local-history.ts';
 import { mailCard, mailDecision, mailState } from './mail.ts';
 import { profileQuery, profileRead, profileAction, profileSave, profileDirectory, profileCard, profileRow } from './profiles.ts';
 import { teamList, teamAction, material } from './packages.ts';
-import { processMemorySettings, memoryPreferences, configureMemory, memoryPage, memoryQuery, memoryUpdate, memoryRef, memoryText, indexedMemory, memorySession, memoryProposal, memoryCard, memoryDecision, memoryOutcome, suggestMemory } from './memory.ts';
+import { processMemorySettings, memoryPreferences, configureMemory, memoryPage, memoryQuery, memoryUpdate, memoryRef, addMemory, memoryAreas, memoryBatchCard, memoryBatchDecision, memoryBatchResult, memoryChange, memoryPlace, codexFileRef, codexFiles, codexFileText, codexHits, indexedMemory, memorySession, memoryCard, memoryDecision, memoryOutcome, suggestMemory } from './memory.ts';
 import { backupList, backupRef, standardLimits, watchLimits, runRetentionDays, workspaceLocation, accessEdit, accessSettings, storageSummary, backupFile, resetResult } from './access.ts';
 import { codexModels, presets, defaultPresets, shortcuts, shortcutDefaults, fileArea, systemPreview, previewResult, noticeKind, systemSettings } from './preferences.ts';
+import { observationInput, observationPatch, observationPicked, observationProbe, observationProgram, observationReading, observationResult, observationToolChoice, observationView } from './observation-records.ts';
+import { observationRule, observationSubject } from './observations.ts';
+import { externalLimit } from './tools.ts';
 import { watchProposalCard, watchCard, watchDecision, watchInput, watchPatch, watchRef, watchView, watchHit } from './watches.ts';
 import { sourceExample } from './connectors.ts';
-import { chatRoute, chatRouteOption, chatMessage, citation, sourceExcerpt, conversation, historyFilter, historyItem, sessionModel, contextUsage, workingCopyChanges, fileDiff, sessionChange } from './conversations.ts';
-import { maxTerminals, terminalInfo, terminalInput, terminalOutput, terminalScreen, terminalSize } from './terminal.ts';
+import { chatRoute, chatRouteOption, chatMessage, chatProgress, citation, sourceExcerpt, conversation, historyFilter, historyItem, sessionModel, contextUsage, workingCopyChanges, fileDiff, sessionChange } from './conversations.ts';
+import { branchTerminal, maxTerminals, terminalInfo, terminalInput, terminalOutput, terminalScreen, terminalSize } from './terminal.ts';
 import { browserAccount, browserAction, browserAddress, browserCard, browserChoice, browserLogin, browserPlace, browserOpened, browserSite, browserSiteKey,
   browserSitePolicy, browserSiteRule, browserState, maxBrowserAccounts, maxBrowserCards, maxBrowserLogins, maxBrowserSites } from './browser.ts';
+import { computerCard, computerChoice, computerOutcome, computerRule, computerUseStatus, maxComputerCards, maxComputerRules } from './computer.ts';
 import { processMemoryAccount } from './codex-profiles.ts';
-import { serviceCheck } from './services.ts';
 import { extensionUsage } from './extensions.ts';
-import { companyConnectionList, companyConnectionSave, companyConnectionSaveResult, companyConnectionRemove, companyConnectionRemoveResult } from './company-connections.ts';
-import { telegramChatList, telegramLeft, telegramSession, telegramSubmit } from './company-comms.ts';
 import { z } from 'zod';
-import { scheduleView, scheduleDates, scheduleTrigger, scheduleControl, triggerInput } from './schedules.ts';
+import { scheduleView, scheduleDates, scheduleTrigger, scheduleControl } from './schedules.ts';
 import { routeResult, routeRule } from './routing.ts';
 import { commandCard, commandDecision } from './workflow-tools.ts';
-import { digest, editorResult, assistantReply, assistantRequest, publicationCard, publicationDecision, workflowDocument, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, graphRevision, graphStep, publishInput, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey, referenceName } from './workflows.ts';
+import { createProcess } from './process-templates.ts';
+import { digest, assistantReply, assistantRequest, publicationCard, publicationDecision, savedWorkflow, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, workflowTestStep, workflowBlock, graphRevision, graphStep, publishInput, removeDraft, removeResult, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, keepEditsInput, versionedWorkflow, workflowKey } from './workflows.ts';
 import { executionMode, runStatus, runPriority, processEvent } from './execution.ts';
 import { deploymentMode, teamApprovalContent, teamEnrollInput, teamOverview, deploymentView } from './team-core.ts';
-import { issueComment, issueCommentDecision, issueCommentRequest } from './issue-comments.ts';
 import { delivery, deliveryTarget, preparedDraft } from './delivery.ts';
+import { updatesStatus } from './updates.ts';
 
 const id = z.string().min(1).max(256);
+const refName = z.string().min(1).max(255);
 const text = z.string().min(1);
 const timestamp = z.iso.datetime({ offset: true });
 const authMethod = z.enum(['chatgpt', 'apiKey']);
@@ -47,7 +53,7 @@ const authStatus = z.strictObject({
   mode: z.enum([...executionMode.options, 'smoke']).optional(),
   pending: z.boolean().optional(),
   loginError: z.enum(['credentials', 'failed']).optional(),
-  memoryAccess: z.enum(['ready', 'unavailable', 'differentAccount']).optional(),
+  memoryAccess: z.enum(['ready', 'unavailable', 'differentAccount', 'managed']).optional(),
   online: z.boolean().optional(),
 });
 const chatIdentity = z.strictObject({ threadId: id, generation: z.int().nonnegative() });
@@ -62,29 +68,14 @@ const chatState = chatIdentity.extend({
   title: historyItem.shape.title.optional(),
   model: sessionModel.optional(),
   context: contextUsage.optional(),
-  /** S7-08: the agent may work in the built-in browser in this session; its messages are then not remembered. */
-  browser: z.boolean().optional(),
-  /** The personal session began with MCP tools. The browser is not added to it. */
-  mcp: z.boolean().optional(),
+  /** S8-07: the session holds pages, letters or answers of servers, so Codex does not remember it. */
+  external: z.literal(true).optional(),
+  /** What the running turn shows, for a window opened meanwhile; later changes come as `chat.progress`. */
+  progress: chatProgress.optional(),
   /** Grows with every change of the account: the interface drops what it showed to the previous owner. */
   epoch: z.int().nonnegative().optional(),
   error: z.enum(['failed', 'interrupted', 'cancelUnconfirmed', 'memorySync', 'timeout', 'offline', 'unauthorized']).optional(),
 });
-const computerUseStatus = z.strictObject({
-  platform: z.enum(['darwin', 'win32', 'linux', 'other']),
-  platformSupported: z.boolean(),
-  pluginInstalled: z.boolean(),
-  pluginEnabled: z.boolean(),
-  version: z.string().max(128).optional(),
-  mcpReady: z.boolean(),
-  screenRecording: z.boolean(),
-  accessibility: z.boolean(),
-  canInstall: z.boolean(),
-  simulated: z.boolean(),
-  reason: z.enum(['offline', 'signedOut', 'apiKey', 'provider', 'unsupported', 'smoke', 'catalog',
-    'missing', 'disabled', 'blocked', 'server', 'serverDisabled', 'permissions', 'unknown', 'ready']),
-});
-export type ComputerUseStatus = z.infer<typeof computerUseStatus>;
 
 const fileError = z.strictObject({
   path: text,
@@ -114,7 +105,7 @@ const settingsValues = z.strictObject({
   slots: slotCount,
   logLevel: z.enum(['info', 'debug']),
   logRetentionDays: z.int().positive().max(maxLogRetentionDays),
-  updateChannel: z.enum(['pilot', 'stable']),
+  updateChannel: z.enum(['pilot', 'stable']), updateCheck: z.boolean(), updateDownload: z.boolean(),
   memoryEnabled: z.boolean(),
   memoryDisableOnExternalContext: z.literal(true),
   memoryMinRemaining: z.int().min(0).max(100),
@@ -126,14 +117,16 @@ const patches = {
   memory: settingsValues.pick({ memoryEnabled: true, memoryDisableOnExternalContext: true, memoryMinRemaining: true }),
   data: settingsValues.pick({ logLevel: true, logRetentionDays: true, workspace: true, runRetentionDays: true }),
   watches: settingsValues.pick({ watchLimits: true }),
-  updates: settingsValues.pick({ updateChannel: true }),
+  updates: settingsValues.pick({ updateChannel: true, updateCheck: true, updateDownload: true }),
 };
 export const portableSettings = z.strictObject({
   format: z.literal(1),
   general: patches.general.required(), codex: patches.codex.required(),
   memory: patches.memory.required(), processes: processMemorySettings,
   data: patches.data.omit({ workspace: true }).required(),
-  watches: patches.watches.required(), updates: patches.updates.required(),
+  watches: patches.watches.required(),
+  // S8-01: a file written before the switches appeared has only the channel, and one without a chosen channel does not name it.
+  updates: patches.updates.extend({ updateCheck: z.boolean().default(true), updateDownload: z.boolean().default(true) }),
   ...portableCollections.shape,
 });
 export type PortableSettings = z.infer<typeof portableSettings>;
@@ -155,15 +148,10 @@ export const settingsDefaults = {
   data: { logLevel: 'info', logRetentionDays: 30, workspace: 'workspace', runRetentionDays: 30 },
   // The personal prototype excludes external tool data from all memory generation.
   memory: { memoryEnabled: true, memoryDisableOnExternalContext: true, memoryMinRemaining: 30 },
-  updates: { updateChannel: 'pilot' },
+  // The channel comes from the running build until the person chooses one (S8-14).
+  updates: { updateCheck: true, updateDownload: true },
 } satisfies Partial<Record<z.infer<typeof settingsGroup>, z.infer<typeof settingsValues>>>;
 
-
-const updatesStatus = z.strictObject({
-  version: id, channel: z.enum(['pilot', 'stable']), configured: z.boolean(),
-  availableVersion: id.optional(),
-});
-export type UpdatesStatus = z.infer<typeof updatesStatus>;
 
 const memoryStatus = z.strictObject({ enabled: z.boolean(), available: z.boolean() });
 
@@ -220,7 +208,7 @@ export const runSummary = z.strictObject({
   id: runId, workflowId, version: graphRevision.optional(), retryOf: runId.optional(), priority: runPriority, status: runStatus, event: processEvent,
   createdAt: timestamp, startedAt: timestamp.nullable(), finishedAt: timestamp.nullable(),
 }).refine(run => ['sentry-fix', 'engine-check'].includes(run.workflowId) === (run.version === undefined));
-export const runDetail = runSummary.safeExtend({ conversationId:runId.optional(), controlRevision: z.int().nonnegative(), steps: z.array(runStep).max(100), delivery: delivery.optional() });
+export const runDetail = runSummary.safeExtend({ controlRevision: z.int().nonnegative(), steps: z.array(runStep).max(100), delivery: delivery.optional() });
 export type ProcessEvent = z.infer<typeof processEvent>;
 export type RunStatus = z.infer<typeof runStatus>;
 export type WorkflowId = z.infer<typeof workflowId>;
@@ -330,6 +318,7 @@ export type InboxDecision = z.infer<typeof decision>;
 const workflow = z.strictObject({
   id, name: text, draft: z.boolean(),
   state: z.enum(['loading', 'active', 'lastValid', 'unavailable', 'invalid', 'offline']),
+  blocked: workflowBlock.optional(),
 });
 export type WorkflowSummary = z.infer<typeof workflow>;
 const watchSession = z.strictObject({ generation: z.int().nonnegative() });
@@ -347,27 +336,25 @@ export const requests = {
   'auth.status': { args: none, result: authStatus },
   'auth.signIn': { args: z.tuple([z.strictObject({ method: authMethod })]), result: authStatus },
   'computerUse.status': { args: none, result: computerUseStatus },
-  'computerUse.install': { args: none, result: computerUseStatus },
+  /** Looks at everything again: the person has just installed or updated something. */
+  'computerUse.check': { args: none, result: computerUseStatus },
   'computerUse.openSettings': { args: z.tuple([z.enum(['screen', 'accessibility'])]), result: done },
+  /** S8-08: the programs the agent has asked about, and what the person decided about each for good. */
+  'computerUse.apps': { args: none, result: z.array(computerRule).max(maxComputerRules) },
+  'computerUse.setApp': { args: z.tuple([computerRule.omit({ name: true })]), result: done },
   'updates.status': { args: none, result: updatesStatus },
+  // S8-01: the core knows the only address; the renderer never names a version, a file or a place.
   'updates.check': { args: none, result: updatesStatus },
+  'updates.download': { args: none, result: updatesStatus },
+  'updates.cancel': { args: none, result: updatesStatus },
+  'updates.install': { args: none, result: done },
+  'updates.openPage': { args: none, result: done },
   'settings.get': { args: z.tuple([settingsGroup]), result: settingsValues },
   'settings.set': { args: settingsArgs, result: done },
   /** The Codex models of the signed-in account; empty in the test profile. */
   'settings.models': { args: none, result: codexModels },
   'settings.access': { args: none, result: accessSettings },
   'settings.editAccess': { args: z.tuple([accessEdit]), result: accessSettings },
-  // S6-17.1: company connections; secret values go in once and never come back.
-  'company.connections.list': { args: none, result: companyConnectionList },
-  'company.connections.save': { args: z.tuple([companyConnectionSave]), result: companyConnectionSaveResult },
-  'company.connections.remove': { args: z.tuple([companyConnectionRemove]), result: companyConnectionRemoveResult },
-  // S6-17.2: through the connectors process, to the connection's own address.
-  'company.connections.check': { args: z.tuple([referenceName]), result: serviceCheck },
-  // S6-17.5b: signing in to Telegram. The phone, the code and the password go to TDLib and never come back.
-  'company.telegram.session': { args: z.tuple([referenceName]), result: telegramSession },
-  'company.telegram.answer': { args: z.tuple([telegramSubmit]), result: telegramSession },
-  'company.telegram.chats': { args: z.tuple([referenceName]), result: telegramChatList },
-  'company.telegram.logOut': { args: z.tuple([referenceName]), result: telegramLeft },
   'settings.storage': { args: none, result: storageSummary },
   'settings.backup': { args: none, result: backupFile },
   'settings.backups': { args: z.tuple([memorySession]), result: backupList },
@@ -377,33 +364,31 @@ export const requests = {
   'settings.preview': { args: z.tuple([systemPreview]), result: previewResult },
   'settings.exportGroup': { args: z.tuple([settingsGroup]), result: z.string().regex(/^exports\/[a-zA-Z]+-[a-f0-9-]{36}\.toml$/) },
   'config.openArea': { args: z.tuple([fileArea]), result: done },
-  'settings.export': { args: none, result: transferName },
+  'settings.export': { args: none, result: z.union([transferName, transferRefusal]) },
   'settings.applyImport': { args: z.tuple([importChoice]), result: importReport },
   'settings.cancelImport': { args: z.tuple([importChoice]), result: done },
-  'settings.import': { args: z.tuple([transferName]), result: importPreview },
+  'settings.import': { args: z.tuple([transferName]), result: z.union([importPreview, transferRefusal]) },
   'config.report': { args: none, result: configReport },
   'config.openFolder': { args: none, result: done },
-  'config.trust': { args: byId, result: done },
   'memory.suggest': { args: z.tuple([suggestMemory]), result: memoryOutcome },
   'inbox.memory': { args: z.tuple([memorySession]), result: z.array(memoryCard).max(150) },
   'inbox.decideMemory': { args: z.tuple([memorySession.extend({ input: memoryDecision })]), result: memoryOutcome },
-  'inbox.memoryDrafts': { args: z.tuple([memorySession]), result: z.array(memoryProposal).max(100) },
+  'inbox.memoryBatches': { args: z.tuple([memorySession]), result: z.array(memoryBatchCard).max(150) },
+  'inbox.decideMemoryBatch': { args: z.tuple([memorySession.extend({ input: memoryBatchDecision })]), result: memoryBatchResult },
   'memory.used': { args: z.tuple([memorySession.extend({ run: z.uuid() })]), result: z.array(indexedMemory).max(100) },
-  'memory.codex.notes': { args: z.tuple([memorySession]), result: z.array(memoryText).max(100) },
   'mail.status': { args: z.tuple([memorySession]), result: mailState },
   'mail.start': { args: z.tuple([memorySession.extend({ version: graphRevision })]), result: z.strictObject({ runId }) },
   'inbox.mail': { args: z.tuple([memorySession]), result: z.array(mailCard).max(100) },
   'inbox.decideMail': { args: z.tuple([memorySession.extend({ input: mailDecision })]), result: done },
   'mcp.permissions': { args: z.tuple([memorySession]), result: toolMatrix },
-  'mcp.setPermission': { args: z.tuple([editExternalPermission]), result: toolMatrix },
-  /** S6-17.4b: comments for the company Jira that wait for the person, and the sent ones. */
-  'inbox.comments': { args: z.tuple([memorySession]), result: z.array(issueComment).max(100) },
-  'inbox.proposeComment': { args: z.tuple([issueCommentRequest]), result: issueComment },
-  'inbox.decideComment': { args: z.tuple([issueCommentDecision]), result: issueComment },
-  'inbox.tools': { args: z.tuple([memorySession]), result: z.array(toolCard).max(80) },
-  'inbox.decideTool': { args: z.tuple([toolChoice]), result: done },
+  'mcp.setPermission': { args: z.tuple([editServerRights]), result: toolMatrix },
+  'inbox.tools': { args: z.tuple([memorySession]), result: z.array(toolCard).max(maxToolCards * 2) },
+  'inbox.decideTool': { args: z.tuple([toolChoice]), result: toolOutcome },
   'inbox.browser': { args: z.tuple([memorySession]), result: z.array(browserCard).max(maxBrowserCards) },
   'inbox.decideBrowser': { args: z.tuple([browserChoice]), result: done },
+  /** S8-08: what the agent waits for in the programs of this Mac. */
+  'inbox.computer': { args: z.tuple([memorySession]), result: z.array(computerCard).max(maxComputerCards) },
+  'inbox.decideComputer': { args: z.tuple([computerChoice]), result: computerOutcome },
   'inbox.pushes': { args: z.tuple([memorySession]), result: z.array(branchPushCard).max(50) },
   'inbox.decidePush': { args: z.tuple([branchPushDecision]), result: branchPushOutcome },
   'inbox.browserPreview': { args: z.tuple([browserChoice.omit({ decision: true })]), result: pngData },
@@ -419,7 +404,12 @@ export const requests = {
   'memory.codex.status': { args: none, result: memoryStatus },
   'memory.codex.setForThread': { args: z.tuple([id, z.boolean()]), result: done },
   'memory.codex.reset': { args: none, result: done },
-  'memory.codex.openFolder': { args: none, result: done },
+  'memory.codex.files': { args: z.tuple([memorySession]), result: codexFiles },
+  'memory.codex.read': { args: z.tuple([codexFileRef]), result: codexFileText },
+  'memory.codex.search': { args: z.tuple([memorySession.extend({ text: text.max(240) })]), result: codexHits },
+  'memory.openFolder': { args: z.tuple([memoryPlace]), result: done },
+  'memory.areas': { args: z.tuple([memorySession]), result: memoryAreas },
+  'memory.add': { args: z.tuple([addMemory]), result: memoryChange },
   // S6-14: Codex memory of process runs in state/codex-runs, apart from the chat.
   'memory.processes.status': { args: none, result: z.strictObject({ account: processMemoryAccount }) },
   'memory.processes.login': { args: none, result: done },
@@ -427,8 +417,8 @@ export const requests = {
   'memory.processes.reset': { args: none, result: done },
   'memory.list': { args: z.tuple([memoryQuery]), result: memoryPage },
   'memory.search': { args: z.tuple([memoryQuery.extend({ text: text.max(240) })]), result: memoryPage },
-  'memory.update': { args: z.tuple([memorySession.extend({ input: memoryUpdate })]), result: done },
-  'memory.forget': { args: z.tuple([memorySession.extend({ input: memoryRef })]), result: done },
+  'memory.update': { args: z.tuple([memorySession.extend({ input: memoryUpdate })]), result: memoryChange },
+  'memory.forget': { args: z.tuple([memorySession.extend({ input: memoryRef })]), result: memoryChange },
   'activity.day': { args: z.tuple([dayQuery]), result: dayReport },
   'activity.query': { args: z.tuple([activityQuery]), result: activityReport },
   'logs.list': { args: z.tuple([logListFilter.optional()]), result: z.array(logSource) },
@@ -452,8 +442,10 @@ export const requests = {
   'runs.control': { args: z.tuple([queueControl]), result: done },
   'runs.list': { args: none, result: z.array(runSummary).max(100) },
   'runs.get': { args: z.tuple([runId]), result: runDetail },
-  /** The merge request of a run in the browser; the core takes the address from its own receipt (S6-17.4). */
-  'runs.openMergeRequest': { args: z.tuple([runId]), result: done },
+  /** The runs of one process, newest first (S8-11); `runs.list` holds the last hundred of all. */
+  'runs.recent': { args: z.tuple([z.strictObject({ workflowId, limit: z.int().min(1).max(100) })]), result: z.array(runSummary).max(100) },
+  /** The whole answer of a block: `summary` of the step is its first 500 characters. Null when there is none, or it is not for this account. */
+  'runs.output': { args: z.tuple([z.strictObject({ runId, stepId: runId })]), result: z.string().max(65_536).nullable() },
   'runs.cancel': { args: z.tuple([runId]), result: done },
   'chat.targets': { args: none, result: z.array(chatRouteOption) },
   'chat.route': { args: z.tuple([chatIdentity.extend({ route: chatRoute })]), result: chatState },
@@ -467,7 +459,6 @@ export const requests = {
   'chat.send': { args: z.tuple([chatIdentity.extend({ requestId: z.uuid().optional(), text: text.max(16_000).refine(value => value.trim().length > 0) })]), result: done },
   /** The choice counts from the next message (S7-04). */
   'chat.model': { args: z.tuple([chatIdentity.extend(sessionModel.shape)]), result: chatState },
-  'chat.browser': { args: z.tuple([chatIdentity.extend({ enabled: z.boolean() })]), result: chatState },
   /** The working copies of the open session and what changed in them (S7-05). */
   'chat.changes': { args: z.tuple([chatIdentity]), result: z.array(workingCopyChanges).max(12) },
   'chat.diff': { args: z.tuple([chatIdentity.extend({ copy: z.uuid(), path: z.string().min(1).max(4096) })]), result: fileDiff },
@@ -480,7 +471,8 @@ export const requests = {
   'terminal.close': { args: z.tuple([z.strictObject({ id: z.uuid() })]), result: done },
   /** S7-07: the browser built into the window. Its tabs live in the core, the window only shows the chosen one. */
   'browser.state': { args: none, result: browserState },
-  'browser.open': { args: z.tuple([z.strictObject({ address: browserAddress })]), result: browserOpened },
+  /** `link`: the address comes from a text the person clicked, such as an agent's answer, and not from their typing. */
+  'browser.open': { args: z.tuple([z.strictObject({ address: browserAddress, link: z.literal(true).optional() })]), result: browserOpened },
   'browser.navigate': { args: z.tuple([z.strictObject({ id: z.uuid(), address: browserAddress })]), result: browserOpened },
   'browser.go': { args: z.tuple([z.strictObject({ id: z.uuid(), action: browserAction })]), result: done },
   'browser.select': { args: z.tuple([z.strictObject({ id: z.uuid() })]), result: done },
@@ -506,13 +498,17 @@ export const requests = {
   'workflows.get': { args: z.tuple([editableWorkflowId]), result: workflowRecord },
   'workflows.version': { args: z.tuple([revisionRef]), result: versionedWorkflow },
   'workflows.restore': { args: z.tuple([restoreDraft]), result: versionedWorkflow },
+  /** A new draft from a template or a copy; the core gives it a free id and name (S8-11). */
+  'workflows.create': { args: z.tuple([createProcess]), result: versionedWorkflow },
+  'workflows.remove': { args: z.tuple([removeDraft]), result: removeResult },
   'workflows.saveDraft': { args: z.tuple([saveDraftInput]), result: versionedWorkflow },
+  /** Kept in the memory of the core until they can be saved; null when there is nothing unsaved (S8-11). */
+  'workflows.keepEdits': { args: z.tuple([keepEditsInput]), result: done },
   'workflows.retryDeployment': { args: z.tuple([editableWorkflowId]), result: done },
-  'workflows.validate': { args: z.tuple([workflowDocument]), result: workflowValidation },
+  'workflows.validate': { args: z.tuple([savedWorkflow]), result: workflowValidation },
   'workflows.test': { args: z.tuple([workflowTestInput]), result: workflowTestResult },
   'workflows.lastTest': { args: z.tuple([workflowTestTarget]), result: workflowTestReport.nullable() },
   'workflows.cancelTest': { args: z.tuple([z.uuid()]), result: done },
-  'workflows.edit': { args: z.tuple([workflowTestTarget]), result: editorResult },
   'workflows.assist': { args: z.tuple([assistantRequest]), result: assistantReply },
   'workflows.requestPublication': { args: z.tuple([publishInput]), result: created },
   'connectors.sample': { args: z.tuple([sourceExample]), result: z.array(z.uuid()).max(100) },
@@ -521,15 +517,23 @@ export const requests = {
   'rules.save': { args: z.tuple([routeRule]), result: routeRule },
   'schedules.list': { args: none, result: z.array(scheduleView) },
   'schedules.preview': { args: z.tuple([scheduleTrigger]), result: scheduleDates },
-  'schedules.save': { args: z.tuple([triggerInput]), result: versionedWorkflow },
   'schedules.control': { args: z.tuple([scheduleControl]), result: done },
   'inbox.watchRequests': { args: z.tuple([watchSession]), result: z.array(watchProposalCard) },
   'inbox.decideWatchRequest': { args: z.tuple([watchSession.extend({ input: watchDecision })]), result: watchProposalCard },
   'inbox.watches': { args: z.tuple([watchSession]), result: z.array(watchCard) },
   'inbox.decideWatch': { args: z.tuple([watchSession.extend({ input: watchDecision })]), result: watchCard },
-  'watches.list': { args: z.tuple([watchSession]), result: z.array(watchView) },
+  'watches.list': { args: z.tuple([watchSession]), result: z.array(z.union([observationView, watchView])) },
+  // S8-10: an observation of anything the core can read by itself.
+  'watches.probe': { args: z.tuple([watchSession.extend({ subject: observationSubject, rule: observationRule.optional() })]), result: observationProbe },
+  'watches.observe': { args: z.tuple([watchSession.extend({ input: observationInput })]), result: observationResult },
+  'watches.change': { args: z.tuple([watchSession.extend({ id: z.uuid(), patch: observationPatch })]), result: observationResult },
+  'watches.check': { args: z.tuple([watchSession.extend({ id: z.uuid() })]), result: observationResult },
+  'watches.readings': { args: z.tuple([watchSession.extend({ id: z.uuid() })]), result: z.array(observationReading).max(20) },
+  'watches.pick': { args: z.tuple([watchSession.extend({ type: z.enum(['file', 'folder']) })]), result: observationPicked },
+  'watches.program': { args: z.tuple([watchSession]), result: observationProgram },
+  'watches.tools': { args: z.tuple([watchSession]), result: z.array(observationToolChoice).max(externalLimit) },
   'watches.hits': { args: z.tuple([watchSession]), result: z.array(watchHit) },
-  'watches.create': { args: z.tuple([watchSession.extend({ input: watchInput, runId: z.uuid().optional(),message:commRef.optional() })]), result: watchView },
+  'watches.create': { args: z.tuple([watchSession.extend({ input: watchInput, runId: z.uuid().optional() })]), result: watchView },
   'watches.update': { args: z.tuple([watchSession.extend({ id: z.uuid(), patch: watchPatch })]), result: watchView },
   'watches.cancel': { args: z.tuple([watchSession.extend(watchRef.shape)]), result: done },
   'repos.list': { args: z.tuple([memorySession]), result: repositoryRegistry },
@@ -544,18 +548,51 @@ export const requests = {
   'repos.local': { args: z.tuple([localNodeRef]), result: localRepository },
   'repos.branches': { args: z.tuple([localNodeRef]), result: localBranchesResult },
   'repos.perimeter': { args: z.tuple([localNodeRef.extend({ perimeter: z.boolean() })]), result: localBranchesResult },
-  'repos.createBranch': { args: z.tuple([localNodeRef.extend({ name: repositoryBranch, base: repositoryBranch })]), result: localBranchesResult },
+  // A name Git does not take is an answer the person can act on, not a rejected request. `remote`: the base is a branch of it (S8-12).
+  'repos.createBranch': { args: z.tuple([localNodeRef.extend({ name: refName, base: refName, remote: refName.nullable().optional() })]), result: localBranchesResult },
+  /** Brings later commits of the base into the branch. `author` signs a merge; without one the person's Git name is taken. */
+  'repos.updateBranch': { args: z.tuple([localBranchRef.extend({ author: localAuthor.optional() })]), result: localBranchesResult },
   'repos.removeBranch': { args: z.tuple([localBranchRef]), result: localBranchesResult },
   'repos.tree': { args: z.tuple([localBranchRef.extend({ dir: branchFolder })]), result: branchListing },
   'repos.read': { args: z.tuple([localBranchRef.extend({ path: branchPath })]), result: branchFile },
   'repos.write': { args: z.tuple([localBranchRef.extend({ path: branchPath, text: z.string().max(maxEditedFile), version: fileVersion.nullable() })]), result: branchSave },
+  // S8-12: what a commit of the copy would take, and its files by name.
+  'repos.branchChanges': { args: z.tuple([localBranchRef]), result: viewAnswer(branchChanges) },
+  'repos.branchDiff': { args: z.tuple([localBranchRef.extend({ path: gitPath })]), result: viewAnswer(fileDiff) },
+  'repos.branchFind': { args: z.tuple([localBranchRef.extend({ query: z.string().trim().min(1).max(200) })]), result: viewAnswer(foundFiles) },
   'repos.commit': { args: z.tuple([branchCommitInput]), result: localBranchesResult },
   'repos.push': { args: z.tuple([localBranchRef]), result: localBranchesResult },
+  // S8-12: a repository of the person's folder as it is, read only. `commit` null: the folder on disk.
+  'repos.log': { args: z.tuple([localNodeRef.extend({ skip: z.int().min(0).max(maxCommits), from: localCommitId.optional() })]), result: viewAnswer(commitPage) },
+  /** Counting ahead and behind may take long: the list comes without it first. */
+  'repos.refs': { args: z.tuple([localNodeRef.extend({ query: z.string().trim().max(200).optional(), counts: z.literal(true).optional() })]), result: viewAnswer(knownBranches) },
+  'repos.commitFiles': { args: z.tuple([localNodeRef.extend({ commit: localCommitId })]), result: viewAnswer(commitChanges) },
+  'repos.commitDiff': { args: z.tuple([localNodeRef.extend({ commit: localCommitId, path: gitPath })]), result: viewAnswer(fileDiff) },
+  'repos.files': { args: z.tuple([localNodeRef.extend({ commit: localCommitId.nullable(), dir: branchFolder })]), result: viewAnswer(repositoryListing) },
+  'repos.file': { args: z.tuple([localNodeRef.extend({ commit: localCommitId.nullable(), path: branchPath })]), result: viewAnswer(repositoryFile) },
+  'repos.find': { args: z.tuple([localNodeRef.extend({ commit: localCommitId.nullable(), query: z.string().trim().min(1).max(200) })]), result: viewAnswer(foundFiles) },
+  'repos.change': { args: z.tuple([localNodeRef.extend({ path: gitPath })]), result: viewAnswer(fileDiff) },
+  'repos.stats': { args: z.tuple([localNodeRef]), result: viewAnswer(repositoryStats) },
+  'repos.activity': { args: z.tuple([localNodeRef]), result: viewAnswer(repositoryActivity) },
+  // S8-12: only the person writes the commands, here; the core runs the saved text and takes none from the window.
+  'repos.commands': { args: z.tuple([localNodeRef.extend(repositoryCommands.shape)]), result: localBranchesResult },
+  'repos.commandHints': { args: z.tuple([localNodeRef]), result: viewAnswer(commandHints) },
+  /** The person's terminals in copies of branches. They outlive the chat; typing, size and closing go by `terminal.*`. */
+  'repos.terminals': { args: z.tuple([memorySession]), result: z.array(terminalInfo).max(maxTerminals) },
+  'repos.openTerminal': { args: z.tuple([localBranchRef.extend({ size: terminalSize, run: commandKind.optional() })]), result: branchTerminal },
+  'repos.attachTerminal': { args: z.tuple([memorySession.extend({ id: z.uuid() })]), result: terminalScreen },
   'repos.ask': { args: z.tuple([chatIdentity.extend({ project: repositoryRef, text: text.max(2000) })]), result: z.strictObject({ threadId: z.uuid() }) },
-  'mcp.imports': { args: z.tuple([memorySession]), result: serverImports },
   'mcp.list': { args: z.tuple([memorySession]), result: serverDirectory },
-  'mcp.review': { args: z.tuple([serverDecision]), result: serverDirectory },
-  'mcp.authenticate': { args: z.tuple([serverAuthentication]), result: serverDirectory },
+  // S8-06: the core reads the pasted text and writes the files. A key in it goes to the keychain and never comes back.
+  'mcp.inspect': { args: z.tuple([serverText]), result: serverInspection },
+  'mcp.save': { args: z.tuple([serverSave]), result: serverOutcome },
+  /** Switches a server on, asks once for a new command or address, connects and reads the tools; also «Проверить». */
+  'mcp.connect': { args: z.tuple([serverAction]), result: serverOutcome },
+  'mcp.connectAll': { args: z.tuple([serverActions]), result: serverOutcome },
+  'mcp.disable': { args: z.tuple([serverAction]), result: serverOutcome },
+  'mcp.setKey': { args: z.tuple([serverKeyInput]), result: serverOutcome },
+  'mcp.authenticate': { args: z.tuple([serverAuthentication]), result: serverOutcome },
+  'mcp.remove': { args: z.tuple([serverAction]), result: serverOutcome },
   // S7-12: who uses each extension, read only; the same in the live and the training build.
   'extensions.usage': { args: z.tuple([memorySession]), result: extensionUsage },
   // Team mode (S5-09). The invite code goes to the core once; the device token never comes back.
@@ -569,29 +606,28 @@ export const requests = {
   'team.decide': { args: z.tuple([teamDecision]), result: teamDecisionResult },
   /** The team server's slots and runs (S5-10); null outside team mode or before the first answer. */
   'team.overview': { args: none, result: teamOverview.nullable() },
-  ...commRequests,
 };
 
 export const events = {
-  'comms.status': z.null(),
-  'comms.changed': z.null(),
   'engine.changed': engineStatus,
   'auth.changed': authStatus,
   'computerUse.changed': computerUseStatus,
   'chat.changed': chatState,
+  'chat.progress': chatProgress.extend({ generation: z.int().nonnegative() }),
   'terminal.output': terminalOutput,
   'terminal.exit': z.strictObject({ id: z.uuid(), code: z.int().nullable() }),
   'browser.changed': browserState,
   'browser.reviews': done,
+  'computer.reviews': done,
   'inbox.pushes': done,
   'config.changed': configReport,
   'settings.accessChanged': z.null(),
   'settings.notice': noticeKind,
+  'updates.changed': updatesStatus,
   'settings.changed': z.strictObject({ group: settingsGroup, patch: settingsValues })
     .refine(({ group, patch }) => settingsArgs.safeParse([group, patch]).success),
   'memory.changed': done,
   'tools.changed': done,
-  'comments.changed': done,
   'mcp.changed': done,
   'mail.changed': done,
   'activity.changed': done,
@@ -599,6 +635,7 @@ export const events = {
   'schedules.changed': done,
   'rules.changed': routeRule,
   'workflows.changed': workflow,
+  'workflows.testStep': workflowTestStep,
   'runs.changed': runSummary,
   'runs.capacity': done,
   'run.step': z.strictObject({ runId, stepId: runId, status: runStatus }),

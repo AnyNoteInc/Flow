@@ -9,12 +9,15 @@ type Thread = { id: string; route: string; updated: number; first: string; title
 const select = `SELECT id, route, updated_at AS updated, title, pinned_at AS pinned, archived_at AS archived,
     (SELECT content FROM runtime.messages WHERE thread_id=t.id ORDER BY rowid LIMIT 1) AS first
   FROM runtime.threads t WHERE owner=? AND mode=? AND source='chat' AND removed_at IS NULL`;
-/** What a session keeps besides its text: the memory switch, the model and how full its context is. */
-export interface SessionSettings { memory: boolean; model?: SessionModel; context?: ContextUsage }
-const values = ({ memory, model, context }: SessionSettings) => {
+/** What a session keeps besides its text: the memory switch, whether it holds outside data, the model and how full its context is. */
+export interface SessionSettings { memory: boolean; external?: boolean; model?: SessionModel; context?: ContextUsage }
+const values = ({ memory, external, model, context }: SessionSettings) => {
   const choice = model && sessionModel.parse(model), usage = context && contextUsage.parse(context);
-  return [Number(memory), choice?.model ?? null, choice?.effort ?? null, usage?.tokens ?? null, usage?.window ?? null];
+  return [Number(memory), choice?.model ?? null, choice?.effort ?? null, usage?.tokens ?? null, usage?.window ?? null, Number(!!external)];
 };
+/** S8-07: one chat took the place of these kinds; their sessions go on in it. */
+const former = "json_extract(threads.route,'$.kind') IN ('design','watch','mcp') AND json_extract(excluded.route,'$.kind')='personal'";
+const plain = (text: string) => text.toLocaleLowerCase('ru').replaceAll('ё', 'е');
 const firstLine = (text: string) => text.slice(0, 140);
 function summary(row: Thread) {
   const title = row.title ?? firstLine(chatMessage.parse(JSON.parse(row.first)).text);
@@ -25,6 +28,8 @@ function summary(row: Thread) {
 export function conversationStore(db: Database.Database, mode: ExecutionMode) {
   // Deleted text is overwritten in the database file; purge() also empties its write-ahead log.
   db.pragma('secure_delete = ON');
+  // SQLite compares only Latin letters without case.
+  db.function('flow_has', { deterministic: true }, (text: unknown, query: unknown) => Number(plain(String(text ?? '')).includes(String(query))));
   function route(owner: string): ChatRoute {
     const row = db.prepare('SELECT route FROM chat_routes WHERE owner=? AND mode=?').pluck().get(digest.parse(owner), mode);
     return row ? chatRoute.parse(JSON.parse(String(row))) : { kind: 'personal' };
@@ -42,11 +47,12 @@ export function conversationStore(db: Database.Database, mode: ExecutionMode) {
     if (!messages.length || messages.length > 100) throw new Error('Invalid chat');
     return db.transaction(() => {
       // The title is the first message of the session and stays when older messages leave the window.
-      const result = db.prepare(`INSERT INTO runtime.threads(id,owner,mode,source,route,created_at,updated_at,title,memory,model,effort,context_tokens,context_window)
-        VALUES(?,?,?,'chat',?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,archived_at=NULL,memory=excluded.memory,
-          model=excluded.model,effort=excluded.effort,context_tokens=excluded.context_tokens,context_window=excluded.context_window
-        WHERE threads.owner=excluded.owner AND threads.mode=excluded.mode AND threads.source='chat' AND threads.route=excluded.route
-          AND threads.removed_at IS NULL`)
+      const result = db.prepare(`INSERT INTO runtime.threads(id,owner,mode,source,route,created_at,updated_at,title,memory,model,effort,context_tokens,context_window,external)
+        VALUES(?,?,?,'chat',?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,archived_at=NULL,memory=excluded.memory,
+          model=excluded.model,effort=excluded.effort,context_tokens=excluded.context_tokens,context_window=excluded.context_window,
+          external=max(threads.external,excluded.external),route=excluded.route
+        WHERE threads.owner=excluded.owner AND threads.mode=excluded.mode AND threads.source='chat' AND threads.removed_at IS NULL
+          AND (threads.route=excluded.route OR ${former})`)
         .run(runId.parse(id), digest.parse(owner), mode, value, time, time, firstLine(messages[0]!.text), ...values(settings));
       if (!result.changes) throw new Error('Stale thread');
       db.prepare('DELETE FROM runtime.messages WHERE thread_id=?').run(id);
@@ -56,20 +62,12 @@ export function conversationStore(db: Database.Database, mode: ExecutionMode) {
     }).immediate();
   }
   function list(owner: string, filter: HistoryFilter = {}) {
-    const rows = db.prepare<[string, string], Thread>(select + ` AND archived_at IS ${filter.archived ? 'NOT NULL' : 'NULL'}
-      ORDER BY pinned_at IS NULL,updated_at DESC,rowid DESC LIMIT ${filter.query ? 1000 : 200}`).all(digest.parse(owner), mode);
-    if (!filter.query) return rows.map(summary);
-    // SQLite compares only Latin letters without case, so the search runs here.
-    const query = filter.query.toLocaleLowerCase('ru');
-    const texts = db.prepare<[string], string>("SELECT json_extract(content,'$.text') FROM runtime.messages WHERE thread_id=?").pluck();
-    const found = [];
-    for (const row of rows) {
-      const item = summary(row);
-      const has = (text: string) => text.toLocaleLowerCase('ru').includes(query);
-      if (has(item.title) || texts.all(row.id).some(has)) found.push(item);
-      if (found.length === 200) break;
-    }
-    return found;
+    // Every session is searched, the newest first, until the list is full.
+    const query = filter.query && plain(filter.query);
+    const found = query ? ` AND (flow_has(title,@query) OR EXISTS (SELECT 1 FROM runtime.messages m
+      WHERE m.thread_id=t.id AND flow_has(json_extract(m.content,'$.text'),@query)))` : '';
+    return db.prepare<unknown[], Thread>(select + ` AND archived_at IS ${filter.archived ? 'NOT NULL' : 'NULL'}${found}
+      ORDER BY pinned_at IS NULL,updated_at DESC,rowid DESC LIMIT 200`).all(digest.parse(owner), mode, ...(query ? [{ query }] : [])).map(summary);
   }
   function find(owner: string, id: string) {
     const row = db.prepare<[string, string, string], Thread>(select + ' AND id=?').get(digest.parse(owner), mode, runId.parse(id));
@@ -138,7 +136,7 @@ export function conversationStore(db: Database.Database, mode: ExecutionMode) {
   }
   /** The settings of a saved session. A chat without messages has no row yet. */
   function remember(owner: string, id: string, settings: SessionSettings) {
-    db.prepare(`UPDATE runtime.threads SET memory=?,model=?,effort=?,context_tokens=?,context_window=?
+    db.prepare(`UPDATE runtime.threads SET memory=?,model=?,effort=?,context_tokens=?,context_window=?,external=max(external,?)
       WHERE id=? AND owner=? AND mode=? AND source='chat'`).run(...values(settings), runId.parse(id), digest.parse(owner), mode);
   }
   /** Codex threads whose session is gone. A row leaves only after Codex has deleted the thread. */
@@ -151,11 +149,11 @@ export function conversationStore(db: Database.Database, mode: ExecutionMode) {
   /** What a reopened session needs besides its messages. */
   function continuation(owner: string, id: string): SessionSettings & { thread?: string } {
     find(owner, id);
-    const row = db.prepare<[string], { memory: number | null; model: string | null; effort: string | null; tokens: number | null; size: number | null }>(
-      'SELECT memory,model,effort,context_tokens AS tokens,context_window AS size FROM runtime.threads WHERE id=?').get(id)!;
+    const row = db.prepare<[string], { memory: number | null; external: number; model: string | null; effort: string | null; tokens: number | null; size: number | null }>(
+      'SELECT memory,external,model,effort,context_tokens AS tokens,context_window AS size FROM runtime.threads WHERE id=?').get(id)!;
     const last = db.prepare<[string, string], { id: string; detached: number | null }>(`SELECT id,detached_at AS detached FROM runtime.codex_threads
       WHERE thread_id=? AND mode=? ORDER BY created_at DESC,rowid DESC LIMIT 1`).get(id, mode);
-    return { memory: row.memory === 1, thread: last?.detached === null ? last.id : undefined,
+    return { memory: row.memory === 1 && !row.external, ...(row.external && { external: true }), thread: last?.detached === null ? last.id : undefined,
       ...(row.model && { model: sessionModel.parse({ model: row.model, ...(row.effort && { effort: row.effort }) }) }),
       ...(row.tokens !== null && { context: contextUsage.parse({ tokens: row.tokens, ...(row.size && { window: row.size }) }) }) };
   }

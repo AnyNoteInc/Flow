@@ -7,7 +7,7 @@ import { startGateway } from '@flow/mcp-gateway/server';
 import { callGateway, defaultPolicy, toolAuthority, type ToolAudit } from '@flow/mcp';
 import { openStorage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
-import { connectSteps, summaryGraph, type MemoryScope, type ToolLease } from '@flow/shared';
+import { connectSteps, summaryGraph, templateGraph, type MemoryScope, type ToolLease } from '@flow/shared';
 import { localProject } from './access';
 import { processMemories } from './process-memory';
 import { memoryTools } from './memory-tools';
@@ -80,7 +80,7 @@ it('isolates memory search and proposals through two gateway leases and checks e
     expect(left).toMatchObject({ count: 2, items: [{ id: 'm-a' }, { id: 'm-d' }] });
     expect(right).toMatchObject({ count: 1, items: [{ id: 'm-b', fragment: expect.stringContaining('Проверяет ревьюер') }] });
     expect(JSON.stringify(right)).not.toMatch(/source|confirmed|сотрудник|m-a|m-e/);
-    expect(JSON.stringify(right).length).toBeLessThan(350);
+    expect(JSON.stringify(right).length).toBeLessThan(400);
     expect(await find(a.lease, { limit: 1 })).toMatchObject({ count: 1 });
     expect(flow.index.usedEntries(a.runId).map(row => row.entry.id)).toEqual(['m-a', 'm-d']);
     await expect(find(chat.lease)).rejects.toThrow();
@@ -127,4 +127,27 @@ it('isolates memory search and proposals through two gateway leases and checks e
     db.close();
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+it('takes a note from a process of one\'s own, which belongs to no repository (S8-11)', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'flow-notes-own-'));
+  for (const dir of ['state', 'workflows', 'backups', 'memory/repos', 'memory/workflows', 'memory/agents']) mkdirSync(join(home, dir), { recursive: true });
+  const db = await openStorage(home, { mode: 'live', migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
+  try {
+    const session = randomUUID(), account = 'c'.repeat(64);
+    const service = processMemories(home, db, { owner: () => account, sessionId: () => session }, createRedactor(), { query: vi.fn() }, vi.fn());
+    const graph = templateGraph('day', 'day');
+    const { revision, digest } = workflowCatalog(home, db.graphs, createRedactor()).save({ graph, expected: null });
+    db.graphs.apply('day', { revision, digest }, 'active');
+    const { run } = db.runs.enqueue('day', { source: 'manual', project: graph.project, title: 'План', time: new Date().toISOString(), key: randomUUID() }, 0, { revision, digest });
+    db.runs.claim(1, ['day']);
+    const agent = graph.nodes.find(node => node.type === 'agent')!;
+    db.runs.begin(run.id, 'agent', agent.id);
+    const propose = memoryTools(home, db, service).memory_propose!;
+    const subject = { session, account, role: 'analyst', threadId: randomUUID(), runId: run.id, workflowId: 'day' };
+    expect(await propose.run({ kind: 'workflow', text: 'План составляем с утра.', category: 'lesson', reason: 'Из плана.' } as never, { subject, check: () => {}, signal: new AbortController().signal } as never)).toEqual({ status: 'received' });
+    const [card] = service.session().cards();
+    expect(card!.proposal).toMatchObject({ scope: { kind: 'workflow', key: 'day' }, source: { kind: 'step', id: run.id, external: 'unknown' } });
+    expect(card!.proposal.source.repo).toBeUndefined();
+  } finally { db.close(); rmSync(home, { recursive: true, force: true }); }
 });

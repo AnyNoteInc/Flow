@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { until } from './workflow.mjs';
+import { becomes } from './becomes.mjs';
 
 /** The Inbox card of the PAY-241 fix the test Sentry starts: its run keeps the working copy until the decision. */
 export const fixCard = page => until(page, async () => {
@@ -14,10 +15,10 @@ export const fixCard = page => until(page, async () => {
  * recorded chat starts the fix. Then the Overview opens it. Returns the list of sessions.
  */
 export async function runSession(page, home, runId, title = 'Исправление PAY-241') {
-  await page.getByRole('link', { name: 'Обзор', exact: true }).click();
+  await page.getByRole('link', { name: 'Чат', exact: true }).click();
   await page.getByRole('button', { name: 'Проверка связи', exact: true }).click();
   await page.getByRole('button', { name: 'Отправить сообщение' }).click();
-  await page.waitForFunction(async () => (await window.flow.chat.state('main')).messages.length === 2);
+  await becomes(page, async () => (await window.flow.chat.state('main')).messages.length === 2);
   const db = new Database(join(home, 'state', 'runtime.db'), { fileMustExist: true });
   try {
     const { owner } = db.prepare("SELECT owner FROM threads WHERE source='chat' LIMIT 1").get();
@@ -31,6 +32,6 @@ export async function runSession(page, home, runId, title = 'Исправлен�
   const sessions = page.getByRole('region', { name: 'Сессии' });
   await sessions.getByRole('button', { name: 'Новая сессия' }).click();
   await sessions.getByRole('button', { name: new RegExp('^' + title) }).click();
-  await page.waitForFunction(async () => (await window.flow.chat.state('main')).messages.length === 2);
+  await becomes(page, async () => (await window.flow.chat.state('main')).messages.length === 2);
   return sessions;
 }

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { launch } from './support/launch.mjs';
+import { createSummary, saved, tile } from './support/workflow.mjs';
 
 test('the draft runs in an inactive n8n copy with a recorded Codex thread and zero deliveries', { timeout: 155_000 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-draft-'));
@@ -16,23 +17,34 @@ test('the draft runs in an inactive n8n copy with a recorded Codex thread and ze
     const click = name => page.getByRole('button', { name, exact: true }).click();
     await page.getByRole('link', { name: 'Процессы', exact: true }).click();
     await page.locator('.engine-panel [data-state=ready]').waitFor({ timeout: 75_000 });
-    await click('Создать сводку');
+    await createSummary(page);
+    await tile(page, 'Сводка Codex').click();
     const prompt = page.getByRole('textbox', { name: 'Инструкция' });
-    await prompt.fill('Прочитай три события и объедини похожие.');
-    await click('Проверить структуру');
-    await page.getByText(/Схема корректна/).waitFor();
+    await prompt.fill('');
+    // An unfinished block is not saved, and the check leads to its field.
+    await page.getByRole('status').filter({ hasText: 'не сохранено' }).waitFor();
+    await click('Закрыть панель');
+    await click('Проверить');
+    await page.getByText('Блок «Сводка Codex». Заполните это поле.').waitFor();
+    assert.equal(await prompt.inputValue(), '');
+    await click('Отменить');
+    await saved(page);
     assert.equal((await page.evaluate(() => window.flow.workflows.get('morning-digest'))).changes.length, 1);
-    await click('Отменить правки');
-    await click('Протестировать');
-    await click('Отменить тест');
-    await page.getByText('Проверка отменена.').waitFor();
+    await click('Проверить');
+    await click('Остановить проверку');
+    await page.getByText('Проверка остановлена.').waitFor();
     assert.deepEqual(await profiles(), []);
-    await click('Протестировать');
-    await page.locator('.workflow-report, .workflow-test [role=alert]').first().waitFor({ timeout: 80_000 });
-    assert.equal(await page.locator('.workflow-test [role=alert]').textContent({ timeout: 200 }).catch(() => null), null);
-    await page.getByText('Отправлено — 0').waitFor();
-    await page.getByText('Событий — 3').waitFor();
-    await page.getByText(/За ночь в billing-api/).waitFor();
+    // The recorded answers come within a frame or two, so the states of the tiles are collected as they pass.
+    await page.evaluate(() => {
+      const seen = window.seenStates = new Set();
+      new MutationObserver(() => document.querySelectorAll('.workflow-tile[data-state]').forEach(tile => seen.add(tile.dataset.state)))
+        .observe(document.body, { subtree: true, childList: true, attributes: true });
+    });
+    await click('Проверить');
+    await page.getByRole('button', { name: 'Опубликовать', exact: true }).waitFor({ timeout: 80_000 });
+    assert.equal(await page.locator('.workflow-tile[data-state=completed]').count(), 3);
+    assert.deepEqual(await page.evaluate(() => [...window.seenStates].sort()), ['completed', 'running']);
+    await page.getByRole('region', { name: 'Ответ в проверке' }).getByText(/За ночь в billing-api/).waitFor();
     const { report, record, current, invalid, missing, runs, deliveries } = await page.evaluate(async () => {
       const { workflows, runs, inbox } = window.flow;
       const record = await workflows.get('morning-digest');
@@ -63,7 +75,8 @@ test('the draft runs in an inactive n8n copy with a recorded Codex thread and ze
     assert.deepEqual((await readdir(join(home, 'workflows'))).filter(name => name.startsWith('morning-digest')),
       ['morning-digest.draft.json']);
     await page.reload();
-    await page.getByText('Отправлено — 0').waitFor();
+    // The report of the check outlives the window: the process is one step from publishing.
+    await page.getByRole('button', { name: 'Опубликовать', exact: true }).waitFor();
     const stale = await page.evaluate(async () => {
       const api = window.flow.workflows;
       const { draft: { revision, digest, graph } } = await api.get('morning-digest');

@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
-import { Button, Card, Chip, Option, Select } from '@flow/design-system'
-import { commChannel, activityLabels, type ActivityQuery, type ActivityReport, type DayReport } from '@flow/shared'
+import { useEffect, useState } from 'react'
+import { Button, Card, Chip, Dialog, Option, Select } from '@flow/design-system'
+import { activityLabels, type ActivityQuery, type ActivityReport, type DayReport } from '@flow/shared'
 import { ActivityMap } from './activity-map'
 import { dateLabel, padded, today, yearStart, type Selection } from './activity-calendar'
-import { ArrowRight, Bot, Clock, Inbox, Logs, Monitor, X } from './icons'
+import { ArrowRight, Bot, Clock, Inbox, Logs, Monitor } from './icons'
 import { sourceLabels, elapsed } from './queue-display'
 import { TeamActivity, useTeamOverview } from './team-overview'
 import './activity.css'
@@ -25,16 +25,11 @@ function label(group: Group, name: string) {
 }
 const duration = (time: number) => time ? elapsed(time) : '0 с'
 function Detail({ cell, who, close }: { cell: Selection; who: Who; close: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null)
   const [data, set] = useState<DayReport>()
   const [error, fail] = useState(false)
   const [loading, busy] = useState(true)
   const [attempt, retry] = useState(0)
   const [cursor, next] = useState<DayReport['next']>()
-  useEffect(() => {
-    const element = dialog.current
-    if (element && !element.open) element.showModal()
-  }, [])
   useEffect(() => {
     let active = true
     busy(true)
@@ -44,12 +39,8 @@ function Detail({ cell, who, close }: { cell: Selection; who: Who; close: () => 
     }, () => { if (active) fail(true) }).finally(() => { if (active) busy(false) })
     return () => { active = false }
   }, [cell, who, cursor, attempt])
-  return <dialog ref={dialog} className="activity-detail" aria-label="События активности" onClose={close}>
-    <header>
-      <div><h2>{dateLabel(cell.date)}{cell.hour !== undefined && ' · ' + padded(cell.hour) + ':00'}</h2>
-        <small>{actors[who]} · Время на этом компьютере</small></div>
-      <Button variant="icon" aria-label="Закрыть события" onClick={() => dialog.current?.close()}><X /></Button>
-    </header>
+  return <Dialog title={[dateLabel(cell.date), cell.hour !== undefined && padded(cell.hour) + ':00', who !== 'all' && actors[who]].filter(Boolean).join(' · ')}
+    className="activity-detail" onClose={close}>
     <div className="activity-stream">
       {data?.items.map(item => <article key={item.key} data-kind={item.kind}>
         <div><strong>{activityLabels[item.kind]}</strong>
@@ -59,7 +50,7 @@ function Detail({ cell, who, close }: { cell: Selection; who: Who; close: () => 
           item.duration > 0 && duration(item.duration)].filter(Boolean).join(' · ')}</small>
         {item.historical && <Chip>Из журнала</Chip>}
         <footer>
-          {item.itemId && <a href={(commChannel.safeParse(item.channel).success?'#/inbox/messages?item=':'#/inbox?item=') + item.itemId}><Inbox size={16} />Решение</a>}
+          {item.itemId && <a href={'#/inbox?item=' + item.itemId}><Inbox size={16} />Решение</a>}
           {item.runId && <a href={'#/processes?run=' + item.runId + (item.stepId ? '&step=' + item.stepId : '')}>
             Прогон <ArrowRight size={16} /></a>}
           {item.log && <a href={'#/logs?session=' + item.log.session + '&seq=' + item.log.seq}><Logs size={16} />Строка журнала</a>}
@@ -70,7 +61,7 @@ function Detail({ cell, who, close }: { cell: Selection; who: Who; close: () => 
         data?.next && <Button disabled={loading} onClick={() => next(data.next)}>Ещё события</Button>}
       {data && !data.items.length && <p>За выбранное время нет сохранённых действий.</p>}
     </div>
-  </dialog>
+  </Dialog>
 }
 
 function Summary({ report }: { report: ActivityReport }) {
@@ -85,7 +76,7 @@ function Summary({ report }: { report: ActivityReport }) {
     <div><span><Clock size={18} />Ждали решения</span><strong>{duration(row.waitMs)}</strong>
       <small>Правок во «Входящих» · {row.edit}</small></div>
     <div><span><Monitor size={18} />Экран агента</span><strong>{duration(row.screenMs)}</strong>
-      <small>Без времени перехвата</small></div>
+    </div>
   </section>
 }
 
@@ -98,20 +89,19 @@ function Breakdown({ report, group, change }: { report: ActivityReport; group: G
       </Select>
     </header>
     <div className="activity-pills">
-      <Chip>MR · {row.mr}</Chip><Chip>Черновики · {row.draft}</Chip><Chip>Отправлено · {row.sent}</Chip>
-      <Chip>Расход токенов · Нет данных</Chip>
+      <Chip>MR · {row.mr}</Chip><Chip>Черновики · {row.draft}</Chip>
     </div>
     {report.groups.length > 0 ? <div className="activity-scroll">
-      <table><thead><tr>{['Группа', 'Действия', 'Успех', 'Ошибки и сбои', 'Одобрено', 'Отклонено', 'Правки', 'Черновики', 'MR', 'Ответы', 'Ждали решения', 'Ждали ответа', 'Экран']
+      <table><thead><tr>{['Группа', 'Действия', 'Успех', 'Ошибки и сбои', 'Одобрено', 'Отклонено', 'Правки', 'Черновики', 'MR', 'Ждали решения', 'Экран']
         .map(col => <th key={col} scope="col">{col}</th>)}</tr></thead>
         <tbody>{report.groups.map(({ group: name, totals }) => <tr key={name}>
           <th scope="row">{label(group, name)}</th><td>{totals.count}</td><td>{totals.completed}</td>
           <td>{totals.failed + totals.interrupted}</td><td>{totals.approve}</td><td>{totals.reject}</td>
-          <td>{totals.edit}</td><td>{totals.draft}</td><td>{totals.mr}</td><td>{totals.sent}</td><td>{duration(totals.waitMs)}</td><td>{duration(totals.replyMs)}</td><td>{duration(totals.screenMs)}</td>
+          <td>{totals.edit}</td><td>{totals.draft}</td><td>{totals.mr}</td><td>{duration(totals.waitMs)}</td><td>{duration(totals.screenMs)}</td>
         </tr>)}</tbody>
       </table>
     </div> : <p>В этой группе пока нет действий.</p>}
-    <p>Время учтено в день завершения интервала. Отправка ответов во внешние сервисы отключена.</p>
+    <p>Время учтено в день завершения интервала.</p>
   </Card>
 }
 
@@ -150,7 +140,6 @@ export function Activity({ available }: { available: boolean }) {
         {Object.entries(actors).map(([id, name]) => <Button key={id} variant="text" aria-pressed={id === who}
           onClick={() => selectActor(id as Who)}>{name}</Button>)}
       </div>
-      <p>«Я» объединяет действия человека в этом локальном профиле при всех входах.</p>
     </header>
     {error ? <Card role="alert">Не удалось загрузить активность. <Button onClick={() => retry(i => i + 1)}>Повторить</Button></Card> :
       view?.query.who === who && view.query.groupBy === group ? <>

@@ -4,6 +4,10 @@
   "version": "0.0.0",
   "type": "module",
   "exports": {
+    "./pool": {
+      "types": "./dist/pool.d.ts",
+      "import": "./dist/pool.js"
+    },
     "./server": {
       "types": "./dist/server.d.ts",
       "import": "./dist/server.js"
@@ -20,8 +24,6 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@flow/logging": "workspace:*",
-    "@flow/mcp": "workspace:*",
     "@flow/shared": "workspace:*",
     "@modelcontextprotocol/sdk": "1.32.3",
     "zod": "4.6.7"

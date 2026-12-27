@@ -1,83 +1,43 @@
-/* S7-10: «Репозитории» — the tree of folders on the left, what the chosen one holds on the right. */
-.page:has(.repos-layout) { max-width: none; height: 100%; grid-template-rows: auto minmax(0, 1fr); padding: 12px 16px 12px 4px; }
-.repos-layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 8px; min-height: 0; }
-.repos-tree, .repos-detail { display: flex; flex-direction: column; min-height: 0; overflow: auto; border-radius: var(--radius-card); background: var(--surface); }
-.repos-tree > header { display: flex; align-items: center; padding: 6px 8px; }
-.repos-tree h2 { flex: 1; padding-left: 8px; font: var(--title-medium); }
+/* S7-10: «Репозитории» — the tree of folders on the left, what the chosen one holds on the right (its parts are in repo.css). */
+.page:has(.repos-layout) { max-width: none; height: 100%; grid-template-rows: auto minmax(0, 1fr); gap: 8px; padding: 12px 16px 12px 4px; }
+.page:has(.repos-layout) > h1 { padding-left: 16px; }
+.repos-layout { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: 0; border-radius: var(--radius-card); background: var(--surface); overflow: hidden; }
+.repos-tree, .repos-detail { min-width: 0; min-height: 0; overflow: auto; scrollbar-width: thin; }
+.repos-tree { border-right: 1px solid var(--border-light); }
+.repos-tree > header { display: flex; align-items: center; padding: 8px 8px 4px; }
+.repos-tree h2 { flex: 1; padding-left: 12px; }
 .repos-tree [role=tree] { list-style: none; margin: 0; padding: 0 8px 8px; }
-.repos-tree [role=treeitem] { border-radius: 20px; cursor: pointer; outline: 0; }
+.repos-tree [role=treeitem] { border-radius: var(--radius-medium); cursor: pointer; outline: 0; }
 .repos-tree [role=treeitem]:hover { background: var(--fill-hover); }
-.repos-tree [role=treeitem][aria-selected=true] { background: var(--fill-selected); }
+.repos-tree [role=treeitem][aria-selected=true] { background: var(--fill-selected); color: var(--md-sys-color-on-secondary-container); }
 .repos-tree [role=treeitem]:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
 .repos-row { display: flex; align-items: center; gap: 8px; min-height: 40px; padding-right: 12px; font: var(--label-large); }
+.repos-row > svg { flex: none; color: var(--secondary); }
 .repos-row > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.repos-toggle { display: grid; flex: none; place-items: center; width: 24px; height: 24px; margin-left: 4px; color: var(--secondary); }
+.repos-toggle { display: grid; flex: none; place-items: center; width: 24px; height: 24px; color: var(--secondary); }
 .repos-toggle svg { transition: transform 120ms ease; }
-[aria-expanded=true] > .repos-row .repos-toggle svg { transform: rotate(90deg); }
-.repos-empty { display: grid; gap: 12px; justify-items: start; padding: 8px 16px 16px; color: var(--secondary); font: var(--body-medium); }
+[aria-expanded=true] > * > .repos-toggle svg { transform: rotate(90deg); }
 .repos-notice { margin: 0 16px 12px; color: var(--secondary); font: var(--body-medium); }
-.repos-detail > .preferences { max-width: none; }
-.repos-view { display: grid; align-content: start; gap: 12px; padding: 16px 20px 20px; }
-.repos-view > header { display: flex; align-items: center; gap: 12px; }
+.repos-view { display: grid; align-content: start; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 16px 24px 24px; }
+.repos-view > header { display: flex; align-items: center; gap: 8px; }
 .repos-view > header h2 { flex: 1; min-width: 0; overflow-wrap: anywhere; font: var(--title-large); }
-.repos-view p { margin: 0; font: var(--body-medium); }
-.repos-place code, .repos-facts code { font: 13px/20px var(--font-code); overflow-wrap: anywhere; }
-.repos-quiet { color: var(--secondary); }
-.repos-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.repos-tabs { display: flex; border-bottom: 1px solid var(--border-light); }
-.repos-tabs [role=tab] { min-height: 48px; padding: 4px 14px 0; border: 0; border-bottom: 3px solid transparent; background: transparent; color: var(--secondary); font: var(--label-large); cursor: pointer; }
-.repos-tabs [role=tab][aria-selected=true] { border-bottom-color: var(--primary); color: var(--primary); }
-.repos-tabs [role=tab]:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
-.repos-facts { display: grid; gap: 12px; }
-.repos-facts dl { display: grid; grid-template-columns: minmax(120px, 180px) minmax(0, 1fr); gap: 10px 16px; margin: 0; font: var(--body-medium); }
-.repos-facts dt { color: var(--secondary); }
-.repos-facts dd { display: grid; gap: 2px; margin: 0; min-width: 0; }
-.repos-facts dd small { color: var(--secondary); font: var(--body-small); }
-.repos-facts h3 { display: flex; justify-content: space-between; gap: 8px; font: var(--title-small); }
-.repos-facts h3 small { color: var(--secondary); font: var(--body-small); }
-.repos-languages { display: flex; flex-wrap: wrap; gap: 6px; }
-.repos-changes { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.repos-changes li { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 4px 8px; border-radius: 8px; }
-.repos-changes li code { flex: 1; min-width: 0; overflow: hidden; font: 13px/20px var(--font-code); text-overflow: ellipsis; white-space: nowrap; }
-.repos-signin { padding: 16px; }
+.repos-view p { font: var(--body-medium); }
+.repos-place code { font: var(--code); overflow-wrap: anywhere; }
+.repos-quiet { color: var(--secondary); font: var(--body-medium); }
+.repos-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.repos-below, .repos-changes { list-style: none; margin: 0; padding: 0; }
+.repos-below button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 4px 8px; border: 0; border-radius: var(--radius-control); background: transparent; font: var(--label-large); text-align: start; }
+.repos-below button:hover { background: var(--fill-hover); }
+.repos-below button:focus-visible { outline-offset: -3px; }
+.repos-below svg { flex: none; color: var(--secondary); }
+.repos-below small { min-width: 0; overflow: hidden; color: var(--secondary); font: var(--body-small); text-overflow: ellipsis; white-space: nowrap; }
+.repos-changes li { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 8px; }
+.repos-changes li code { flex: 1; min-width: 0; overflow: hidden; font: var(--code); text-overflow: ellipsis; white-space: nowrap; }
+.repos-back { display: none; }
 @media (max-width: 900px) {
-  .repos-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(160px, 40%) minmax(0, 1fr); }
-  .repos-facts dl { grid-template-columns: minmax(0, 1fr); gap: 2px; }
-  .repos-facts dd { margin-bottom: 8px; }
+  .repos-layout { grid-template-columns: minmax(0, 1fr); }
+  .repos-layout[data-listed=true] > .repos-detail, .repos-layout[data-listed=false] > .repos-tree { display: none; }
+  .repos-tree { border-right: 0; }
+  .repos-back { display: inline-flex; flex: none; margin-left: -12px; }
+  .repos-view { padding: 12px 16px 16px; }
 }
-/* S7-11: branches, files and the editor. */
-.branches, .branch-files { display: grid; gap: 12px; }
-.branch-create { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
-.branch-field { display: grid; gap: 4px; min-width: 200px; color: var(--secondary); font: var(--body-small); }
-.branch-field textarea { min-height: 72px; resize: vertical; font: var(--body-medium); }
-.branch-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.branch-row { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--border-light); border-radius: var(--radius-medium); }
-.branch-row > header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.branch-name { display: grid; flex: 1; min-width: 0; }
-.branch-name code { font: 14px/20px var(--font-code); overflow-wrap: anywhere; }
-.branch-name small { color: var(--secondary); font: var(--body-small); }
-.branch-actions, .branch-commit { display: grid; gap: 10px; }
-.branch-commit { justify-items: start; }
-.branch-commit .branch-field { width: min(100%, 560px); }
-.branch-author { display: flex; flex-wrap: wrap; gap: 12px; }
-.branch-row dialog[open] { display: grid; gap: 12px; max-width: 480px; }
-.branch-row dialog footer { display: flex; justify-content: end; gap: 8px; }
-.branch-perimeter { display: flex; align-items: center; gap: 10px; font: var(--label-large); }
-.branch-perimeter input { width: 18px; height: 18px; accent-color: var(--primary); }
-.branch-browser { display: grid; grid-template-columns: minmax(180px, 240px) minmax(0, 1fr); gap: 12px; min-height: 320px; }
-.branch-tree { display: grid; align-content: start; gap: 4px; min-width: 0; }
-.branch-tree ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; max-height: 50vh; overflow: auto; }
-.branch-tree button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: var(--body-medium); text-align: left; cursor: pointer; }
-.branch-tree button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.branch-tree button:hover { background: var(--fill-hover); }
-.branch-tree button[aria-current] { background: var(--fill-selected); }
-.branch-tree button:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
-.branch-path code { font: 12px/18px var(--font-code); color: var(--secondary); overflow-wrap: anywhere; }
-.branch-new { display: flex; gap: 4px; margin-top: 8px; }
-.branch-new .flow-field { min-width: 0; flex: 1; }
-.branch-editor { display: grid; align-content: start; gap: 8px; min-width: 0; }
-.branch-editor > header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.branch-editor > header code { flex: 1; min-width: 0; font: 13px/20px var(--font-code); overflow-wrap: anywhere; }
-.branch-conflict { display: grid; gap: 8px; padding: 10px 12px; border-radius: var(--radius-medium); background: color-mix(in srgb, var(--md-sys-color-error) 10%, transparent); }
-.branch-disk summary { cursor: pointer; font: var(--label-large); margin-bottom: 6px; }
-@media (max-width: 900px) { .branch-browser { grid-template-columns: minmax(0, 1fr); } }

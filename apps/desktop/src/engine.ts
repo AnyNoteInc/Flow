@@ -56,7 +56,7 @@ export function startEngine(options: Options) {
   const ephemeral = new Map<string, string>();
   let temporary: Awaited<ReturnType<typeof ephemeralProfile>> | undefined;
   let isolatedRuntime: Runtime | undefined;
-  // The runtime a lab (test run, editor) starts from: its own empty profile and no queue (lab.ts).
+  // The runtime a lab (the check of a draft) starts from: its own empty profile and no queue (lab.ts).
   // Outside the test profile too since S6-17.3c, where test runs use substitute data.
   let labRuntime: Runtime | undefined;
   let sidecar: Sidecar | undefined;

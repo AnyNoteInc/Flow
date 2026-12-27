@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Chip, Option, OptionGroup, Select } from '@flow/design-system'
 import type { RepositoryRegistry, ChatRoute, ChatRouteOption, ChatMessage, Citation, RunDetail, SourceExcerpt } from '@flow/shared'
+import { Markdown } from './markdown'
+import { KeepAnswer } from './memory-form'
 import { WorkflowLinks } from './workflow-links'
 import { names, states } from './run-labels'
 
-const choices = { personal: 'Личный чат', mcp: 'Чат с MCP', design: 'Создание процесса', question: 'Вопросы по коду', watch: 'Наблюдения' } as const
-// Outside the test profile the chat has the routes the core offers there (S6-17.3e).
-const liveKinds = new Set<string>(['personal', 'mcp', 'design', 'watch'])
+// `mcp`, `design` and `watch` were chats of their own before S8-07; the training profile still records them so.
+const choices = { personal: 'Чат', mcp: 'Чат с MCP', design: 'Создание процесса', question: 'Вопросы по коду', watch: 'Наблюдения' } as const
 function routeId(route: ChatRoute) {
   return route.kind === 'process' ? [route.id, route.version.revision, route.version.digest].join(':') : route.kind
 }
@@ -15,8 +16,8 @@ export function routeLabel(route: ChatRoute) {
   if (route.kind === 'branch') return 'Ветка ' + route.name + ' · ' + route.repository
   return route.kind === 'process' ? route.id + ' · версия ' + route.version.revision : choices[route.kind]
 }
-/** The kinds of chat to choose from. Training routes need recordings, and MCP needs the live profile. */
-export const offered = (live: boolean) => Object.entries(choices).filter(([value]) => live ? liveKinds.has(value) : value !== 'mcp')
+/** S8-07: one chat with every tool. The recordings of the training profile still have a route each. */
+export const offered = (live: boolean) => Object.entries(choices).filter(([value]) => live ? value === 'personal' : value !== 'mcp')
 
 export function RouteSelect({ route, disabled, choose, generation, live = false }: {
   route: ChatRoute; generation: number; disabled: boolean; live?: boolean; choose: (route: ChatRoute) => void
@@ -62,10 +63,12 @@ export function RouteSelect({ route, disabled, choose, generation, live = false 
   }
   const expired = choice && (!projects.some(repo => repo.item.id === choice.id && choice.revision === repo.item.revision &&
     repo.availability === 'available') || sources?.data.workspace !== choice.workspace)
+  // Nothing to choose from: the chat itself, and no process to start.
+  if (live && route.kind === 'personal' && !targets?.length) return null
   return <><Select className="flow-field route-choice" aria-label="Маршрут чата" value={current} disabled={disabled}
     onChange={value => {
       if (value === 'question' && sources && !sources.legacy && available) select(available.item.id)
-      else if (value === 'personal' || value === 'design' || value === 'question' || value === 'watch' || (live && value === 'mcp')) choose({ kind: value })
+      else if (value === 'personal' || value === 'design' || value === 'question' || value === 'watch') choose({ kind: value })
       else {
         const target = targets?.find(t => routeId(t) === value)
         if (target) choose({ kind: 'process', id: target.id, version: target.version })
@@ -144,16 +147,24 @@ function ChatRun({ id, archive }: { id: string; archive: boolean }) {
   </div>
 }
 
-export function Transcript({ generation, messages, archive }: {
-  generation: number; messages: ChatMessage[]; archive?: string
+/** What the person decided on a card, as the agent got it. A long list stays folded. */
+function Decision({ text }: { text: string }) {
+  const [first, ...rest] = text.replace(/^- /gm, '• ').split('\n')
+  return rest.length < 6 ? <p>{[first, ...rest].join('\n')}</p> : <details><summary>{first}</summary><p>{rest.join('\n')}</p></details>
+}
+
+export function Transcript({ generation, messages, archive, session, waiting = [] }: {
+  generation: number; messages: ChatMessage[]; archive?: string; /** The saved session, when its answers can go into the notes. */ session?: string
+  /** Cards that stand below the words themselves: a link to the Inbox would name them twice. */ waiting?: string[]
 }) {
   return messages.map((message, index) =>
     <article key={index} data-role={message.role}>
-      <strong>{message.role === 'user' ? 'Вы' : message.links?.some(item => item.kind === 'run') ? 'Поток' : 'Codex'}</strong>
-      <p>{message.text}</p>
+      <strong>{message.notice ? 'Поток' : message.decision ? 'Ваше решение' : message.role === 'user' ? 'Вы' : message.links?.some(item => item.kind === 'run') ? 'Поток' : 'Codex'}</strong>
+      {message.decision || message.notice ? <Decision text={message.text} /> : message.role === 'user' ? <p>{message.text}</p> : <Markdown text={message.text} />}
       {message.commit && <small>Коммит · <code>{message.commit.slice(0, 10)}</code></small>}
       {message.references?.map(citation => <CitationView key={citation.file + citation.line} citation={citation} generation={generation} archive={archive} commit={message.commit} />)}
       {message.links?.map(item => item.kind === 'run' && <ChatRun key={item.runId} id={item.runId} archive={!!archive} />)}
-      {message.links && <WorkflowLinks links={message.links} />}
+      {message.links && <WorkflowLinks links={message.links.filter(item => item.kind !== 'decision' || !waiting.includes(item.cardId))} />}
+      {session && message.role === 'assistant' && <KeepAnswer generation={generation} session={session} />}
     </article>)
 }

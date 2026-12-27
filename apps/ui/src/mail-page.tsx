@@ -1,9 +1,12 @@
-import { useEffect, useState } from 'react'
-import { Button, Card, Chip } from '@flow/design-system'
+import { useEffect, useMemo, useState } from 'react'
+import { Button, Notice } from '@flow/design-system'
 import { sameRevision, type RunDetail } from '@flow/shared'
 import { useMailbox } from './mail-review'
-import { WorkflowCanvas, stateNames } from './workflow-canvas'
-import { ArrowRight, Science } from './icons'
+import { runStates } from './last-run'
+import { states } from './run-labels'
+import { SidePanel } from './side-panel'
+import { TemplateCanvas } from './workflow-canvas'
+import { WorkflowFrame } from './workflow-frame'
 import './workflow.css'
 
 const descriptions: Record<string, string> = {
@@ -39,36 +42,21 @@ export function MailPage({ run }: { run: string | null }) {
     catch { fail(true) }
     finally { lock(false) }
   }
+  const blocks = useMemo(() => runStates(detail), [detail])
   const node = state?.topology.find(item => item.id === selected)
-  return <section className="workflow-page">
-    <div className="workflow-context">
-      <a className="workflow-back" href="#/processes"><ArrowRight size={18} />Все процессы</a>
-      <Chip>Учебный ящик · Только на этом устройстве</Chip>
-    </div>
-    <div className="workflow-toolbar">
-      <div><h1>Разбор почты</h1>{state && <p>Во входящих — {state.inbox} · Пропущено — {state.ignored} · В корзине — {state.trash}</p>}</div>
-      {state && !run && <Button variant="primary" onClick={() => void start()} disabled={busy || state.busy || !state.ready}>
-        <Science size={20} />{state.busy ? 'Разбор идёт' : 'Запустить разбор'}
-      </Button>}
-    </div>
-    {state && !state.ready && <p role="status">Ждём готовности n8n.</p>}
-    {(error || failed) && <p role="alert">Проверьте учебный ящик и доступ к памяти процессов.</p>}
-    <div className="workflow-controls">
-      <div className="workflow-actions">
-        {detail && <><Chip>{stateNames[detail.status]}</Chip><a href={'#/processes?run=' + detail.id + '&tab=log'}>Журнал прогона</a></>}
-        <a href="#/memory?tab=processes">Память процессов</a>
-      </div>
-      <a href="#/inbox">Перейти во «Входящие»</a>
-    </div>
-    {state && node && <div className="workflow-layout">
-      <WorkflowCanvas template={state.topology} run={detail} selected={selected} pick={pick} />
-      <Card className="workflow-inspector" aria-label="Параметры шага">
-        <Chip>Шаг {state.topology.indexOf(node) + 1} из {state.topology.length}</Chip>
-        <h3>{node.name}</h3><p>{descriptions[selected]}</p>
-        {node.next.map(id => <Button key={id} variant="tonal" onClick={() => pick(id)}>
-          {state.topology.find(step => step.id === id)?.name}
-        </Button>)}
-      </Card>
-    </div>}
-  </section>
+  return <WorkflowFrame title={<h1>Разбор почты</h1>}
+    status={state && ('Учебный ящик на этом Mac · Входящие ' + state.inbox + ' · Пропущено ' + state.ignored + ' · Корзина ' + state.trash + (detail ? ' · ' + states[detail.status] : ''))}
+    actions={<>
+      {detail && <a className="flow-button" data-variant="text" href={'#/processes?run=' + detail.id + '&tab=log'}>Журнал прогона</a>}
+      <a className="flow-button" data-variant="text" href="#/memory?kind=workflow">Память процессов</a>
+      <a className="flow-button" data-variant="text" href="#/inbox">Входящие</a>
+      {state && !run && <Button variant="primary" onClick={() => void start()} disabled={busy || state.busy || !state.ready}>{state.busy ? 'Разбор идёт' : 'Запустить разбор'}</Button>}
+    </>}
+    notices={error || failed ? <Notice kind="error">Проверьте учебный ящик и доступ к памяти процессов.</Notice> : state && !state.ready && <Notice>Ждём готовности движка процессов.</Notice>}>
+    {state && <TemplateCanvas template={state.topology} states={blocks} selected={selected} pick={pick} />}
+    {state && node && <SidePanel title={node.name} close={() => pick('')}><div className="step-panel">
+      <p>{descriptions[selected]}</p>
+      {node.next.map(id => <Button key={id} variant="tonal" onClick={() => pick(id)}>{state.topology.find(step => step.id === id)?.name}</Button>)}
+    </div></SidePanel>}
+  </WorkflowFrame>
 }

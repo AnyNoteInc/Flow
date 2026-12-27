@@ -1,214 +1,13 @@
 {
   "turns": [
     {
-      "input": "Следи за ответом Олега в Mattermost",
-      "answer": "Сообщу, когда придёт новый ответ от Олега.",
-      "calls": [
-        {
-          "name": "watch_create",
-          "arguments": {
-            "source": "mattermost",
-            "target": "pay-dev", "project": "messages", "condition": { "event": "mattermost.reply" },
-            "action": { "kind": "notify" }, "repeat": false, "onExpiry": "notify"
-          }
-        }
-      ]
-    },
-    {
-      "input": "Сообщай о каждом ответе от Олега",
-      "answer": "Буду сообщать о каждом новом ответе от Олега.",
-      "calls": [
-        {
-          "name": "watch_list",
-          "arguments": {
-            "source": "mattermost", "target": "pay-dev"
-          }
-        },
-        {
-          "name": "watch_get",
-          "arguments": {
-            "id": "$watch"
-          }
-        },
-        {
-          "name": "watch_update",
-          "arguments": {
-            "id": "$watch",
-            "patch": {
-              "revision": "$revision",
-              "repeat": true
-            }
-          }
-        }
-      ]
-    },
-    {
-      "input": "Больше не жди ответа от Олега",
-      "answer": "Наблюдение за ответом от Олега снято.",
-      "calls": [
-        {
-          "name": "watch_list",
-          "arguments": {
-            "source": "mattermost", "target": "pay-dev"
-          }
-        },
-        {
-          "name": "watch_get",
-          "arguments": {
-            "id": "$watch"
-          }
-        },
-        {
-          "name": "watch_cancel",
-          "arguments": {
-            "id": "$watch",
-            "revision": "$revision"
-          }
-        }
-      ]
-    },
-    {
-      "input": "Следи за письмом Веры о стенде",
-      "answer": "Сообщу, когда придёт новый ответ от Веры.",
-      "calls": [
-        {
-          "name": "watch_create",
-          "arguments": {
-            "source": "mail",
-            "target": "stand", "project": "messages", "condition": { "event": "mail.reply" },
-            "action": { "kind": "notify" }, "repeat": false, "onExpiry": "notify"
-          }
-        }
-      ]
-    },
-    {
-      "input": "Сообщай о каждом ответе от Веры",
-      "answer": "Буду сообщать о каждом новом ответе от Веры.",
-      "calls": [
-        {
-          "name": "watch_list",
-          "arguments": {
-            "source": "mail", "target": "stand"
-          }
-        },
-        {
-          "name": "watch_get",
-          "arguments": {
-            "id": "$watch"
-          }
-        },
-        {
-          "name": "watch_update",
-          "arguments": {
-            "id": "$watch",
-            "patch": {
-              "revision": "$revision",
-              "repeat": true
-            }
-          }
-        }
-      ]
-    },
-    {
-      "input": "Больше не жди ответа от Веры",
-      "answer": "Наблюдение за ответом от Веры снято.",
-      "calls": [
-        {
-          "name": "watch_list",
-          "arguments": {
-            "source": "mail", "target": "stand"
-          }
-        },
-        {
-          "name": "watch_get",
-          "arguments": {
-            "id": "$watch"
-          }
-        },
-        {
-          "name": "watch_cancel",
-          "arguments": {
-            "id": "$watch",
-            "revision": "$revision"
-          }
-        }
-      ]
-    },
-    {
-      "input": "Следи за ответом Дениса в Telegram",
-      "answer": "Сообщу, когда придёт новый ответ от Дениса.",
-      "calls": [
-        {
-          "name": "watch_create",
-          "arguments": {
-            "source": "telegram",
-            "target": "meeting", "project": "messages", "condition": { "event": "telegram.reply" },
-            "action": { "kind": "notify" }, "repeat": false, "onExpiry": "notify"
-          }
-        }
-      ]
-    },
-    {
-      "input": "Сообщай о каждом ответе от Дениса",
-      "answer": "Буду сообщать о каждом новом ответе от Дениса.",
-      "calls": [
-        {
-          "name": "watch_list",
-          "arguments": {
-            "source": "telegram", "target": "meeting"
-          }
-        },
-        {
-          "name": "watch_get",
-          "arguments": {
-            "id": "$watch"
-          }
-        },
-        {
-          "name": "watch_update",
-          "arguments": {
-            "id": "$watch",
-            "patch": {
-              "revision": "$revision",
-              "repeat": true
-            }
-          }
-        }
-      ]
-    },
-    {
-      "input": "Больше не жди ответа от Дениса",
-      "answer": "Наблюдение за ответом от Дениса снято.",
-      "calls": [
-        {
-          "name": "watch_list",
-          "arguments": {
-            "source": "telegram", "target": "meeting"
-          }
-        },
-        {
-          "name": "watch_get",
-          "arguments": {
-            "id": "$watch"
-          }
-        },
-        {
-          "name": "watch_cancel",
-          "arguments": {
-            "id": "$watch",
-            "revision": "$revision"
-          }
-        }
-      ]
-    },
-    {
       "input": "Найди PAY-241 через docs",
       "answer": "PAY-241 · Повторное списание при двойном нажатии. Исправление на проверке.",
       "calls": [{ "name": "ext_docs__search", "arguments": { "query": "PAY-241" } }]
     },
     {
       "input": "Оставь учебный комментарий к PAY-241",
-      "answer": "Учебный сервер принял комментарий к PAY-241. Внешней отправки нет.",
+      "answer": "Комментарий к PAY-241 ждёт вашего решения во «Входящих». Я его ещё не отправил.",
       "calls": [{ "name": "ext_docs__add_comment", "arguments": { "target": "PAY-241", "text": "Проверить повторное нажатие до выпуска." } }]
     },
     {
@@ -475,13 +274,6 @@
       ]
     },
     {
-      "input": "Проверь схему ответа на сообщение",
-      "answer": "Схема проверена на учебных данных. Отправок не было.",
-      "calls": [
-        { "name": "workflow_test", "arguments": { "id": "$workflow", "version": "$version" } }
-      ]
-    },
-    {
       "input": "Запусти утверждённую сводку",
       "answer": "Запрос на запуск отправлен во «Входящие».",
       "calls": [
@@ -497,6 +289,7 @@
     {"input": "Войди на учебный сайт", "answer": "Войдите, пожалуйста, во вкладке и нажмите «Готово, продолжить».", "calls": [{"name": "browser_signin", "arguments": {"tabId": "$tab"}}]},
     {"input": "Я выполнил вход. Продолжай.", "answer": "Вижу кабинет, продолжаю.", "calls": [{"name": "browser_read", "arguments": {"tabId": "$tab"}}]},
     {"input": "Войди служебной учётной записью", "answer": "Вошёл служебной учётной записью.", "calls": [{"name": "browser_login", "arguments": {"tabId": "$tab"}}]},
-    {"input": "Сделай снимок страницы", "answer": "Снимок готов: на странице кабинет.", "calls": [{"name": "browser_screenshot", "arguments": {"tabId": "$tab"}}]}
+    {"input": "Сделай снимок страницы", "answer": "Снимок готов: на странице кабинет.", "calls": [{"name": "browser_screenshot", "arguments": {"tabId": "$tab"}}]},
+    {"input": "Покажи схему процесса", "answer": "## Как устроен процесс\n\nПроцесс **«Разбор ошибок»** проходит три шага:\n\n1. Найти причину.\n2. Исправить и проверить.\n3. Показать результат во «Входящих».\n\n| Шаг | Кто делает | Время |\n| --- | --- | ---: |\n| Разбор | Аналитик | 2 мин |\n| Исправление | Разработчик | 8 мин |\n\n```mermaid\nflowchart LR\n  A[Событие] --> B{Есть причина?}\n  B -- да --> C[Исправление]\n  B -- нет --> D[Сводка]\n  C --> E[Входящие]\n  D --> E\n```\n\n```ts\nexport const total = (items: number[]) => items.reduce((sum, item) => sum + item, 0)\n```\n\nПодробнее: [описание процесса](https://example.com/process), [панель на этом компьютере](http://127.0.0.1:5678/home)."}
   ]
 }

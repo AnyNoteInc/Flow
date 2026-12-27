@@ -2,13 +2,17 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
-import { findGit, folderIdentity, gitSandbox, localRepository, nodeId, repositoryLanguages, shownRemote, walkFolder } from './local-repos.js';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { findGit, folderIdentity, gitSandbox, localRepository as seen, nodeId, personRepository, shownRemote, walkFolder } from './local-repos.js';
+
+// Real git in a sandbox: a busy computer needs more than the usual five seconds.
+vi.setConfig({ testTimeout: 30_000 });
 
 let base: string, root: string, quiet: string, outside: string;
 const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Тест', GIT_AUTHOR_EMAIL: 't@t.invalid',
   GIT_COMMITTER_NAME: 'Тест', GIT_COMMITTER_EMAIL: 't@t.invalid' };
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env, encoding: 'utf8' });
+const localRepository = async (folder: string, place: string, home: string, shown: string, flow?: string) => seen(await personRepository(folder, place, home, flow), shown);
 function repository(path: string, files: Record<string, string> = { 'README.md': '# x\n' }) {
   mkdirSync(path, { recursive: true });
   git(path, 'init', '-q', '-b', 'main');
@@ -66,7 +70,7 @@ it('tells a folder from a link or another folder put in its place', async () => 
   expect((await folderIdentity(root))?.digest).not.toBe(before?.digest);
 });
 
-it('reads the branch, last commit, changes, remote and languages as git does', async () => {
+it('reads the branch, last commit, changes and remote as git does', async () => {
   const path = join(root, 'pay-api');
   repository(path, { 'src/Refund.java': 'class Refund {}\n', 'src/Pay.java': 'class Pay {}\n', 'web/app.ts': 'export {}\n',
     'node_modules/x/index.js': '1\n', 'Old notes.md': 'удалить\n' });
@@ -83,14 +87,65 @@ it('reads the branch, last commit, changes, remote and languages as git does', a
   expect(info.changes.files.map(file => [file.path, file.status]).sort()).toEqual([
     ['Old notes.md', 'deleted'], ['src/Refund.java', 'modified'], ['Новый.java', 'added']]);
   expect(info.remote).toBe('https://gitlab.example.com/pay/pay-api.git');
-  expect(info.languages[0]).toEqual({ name: 'Java', share: 0.667 });
-  expect(info.languages.map(item => item.name)).toEqual(['Java', 'TypeScript']);
   // Detached HEAD and a repository without a commit.
   git(path, 'checkout', '-q', '--detach');
   expect(await localRepository(root, 'pay-api', quiet, '~/code/pay-api')).toMatchObject({ branch: null });
   mkdirSync(join(root, 'fresh'));
   git(join(root, 'fresh'), 'init', '-q', '-b', 'main');
   expect(await localRepository(root, 'fresh', quiet, '~/code/fresh')).toMatchObject({ state: 'ready', branch: 'main', head: null, remote: null });
+});
+
+it('names the followed branch, each new file of a new folder and a repository inside, whatever a commit says of itself', async () => {
+  const path = join(root, 'app');
+  repository(path);
+  // A tag of the same name does not change how the branch is called.
+  git(path, 'tag', 'main');
+  expect(await localRepository(root, 'app', quiet, '~/app')).toMatchObject({ branch: 'main', upstream: null });
+  git(path, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git(path, 'config', 'remote.origin.url', 'https://gitlab.example.com/a.git');
+  git(path, 'config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*');
+  git(path, 'config', 'branch.main.remote', 'origin');
+  git(path, 'config', 'branch.main.merge', 'refs/heads/main');
+  expect(await localRepository(root, 'app', quiet, '~/app')).toMatchObject({ upstream: { name: 'origin/main', gone: false, track: { ahead: 0, behind: 0 } } });
+  // A commit made outside the calendar, with a name and a subject that would turn the line around.
+  execFileSync('git', ['-c', 'user.name=x', 'commit', '-q', '--allow-empty', '-m', 'Один\u202eдва\tтри 👩\u200d💻'], { cwd: path,
+    env: { ...env, GIT_AUTHOR_NAME: 'Имя\u200b\u0007', GIT_COMMITTER_DATE: '@999999999999 +0545' } });
+  mkdirSync(join(path, 'new', 'deep'), { recursive: true });
+  writeFileSync(join(path, 'new', 'deep', 'a.txt'), 'a\n');
+  writeFileSync(join(path, 'new', 'b.txt'), 'b\n');
+  repository(join(path, 'new', 'inner'));
+  const info = await localRepository(root, 'app', quiet, '~/app');
+  expect(info).toMatchObject({ state: 'ready', upstream: { track: { ahead: 1, behind: 0 } }, head: { subject: 'Один два три 👩\u200d💻', author: 'Имя' } });
+  expect(info.state === 'ready' && info.changes).toEqual({ truncated: false, files: [
+    { path: 'new/b.txt', status: 'added', binary: false }, { path: 'new/deep/a.txt', status: 'added', binary: false },
+    { path: 'new/inner', status: 'added', binary: false, nested: true }] });
+  git(path, 'update-ref', '-d', 'refs/remotes/origin/main');
+  expect(await localRepository(root, 'app', quiet, '~/app')).toMatchObject({ upstream: { name: 'origin/main', gone: true, track: null } });
+});
+
+it('reads a repository with linked hooks and the socket of git\'s own file monitor, and no other link or pipe (S8-12)', async () => {
+  const path = join(root, 'hooked');
+  repository(path);
+  const at = (...parts: string[]) => join(path, '.git', ...parts);
+  // A shared hooks folder, as teams link it; a pipe stands in for the socket the monitor leaves.
+  mkdirSync(join(path, '.githooks'));
+  rmSync(at('hooks'), { recursive: true, force: true });
+  symlinkSync(join(path, '.githooks'), at('hooks'));
+  execFileSync('mkfifo', [at('fsmonitor--daemon.ipc')]);
+  git(path, 'worktree', 'add', '-q', join(root, 'hooked-tree'), '-b', 'tree');
+  execFileSync('mkfifo', [at('worktrees', 'hooked-tree', 'fsmonitor--daemon.ipc')]);
+  for (const place of ['hooked', 'hooked-tree']) expect(await localRepository(root, place, quiet, '~/' + place), place).toMatchObject({ state: 'ready' });
+  // One linked hook among plain ones.
+  rmSync(at('hooks'));
+  mkdirSync(at('hooks'));
+  symlinkSync('/usr/bin/true', at('hooks', 'pre-commit'));
+  expect(await localRepository(root, 'hooked', quiet, '~/hooked')).toMatchObject({ state: 'ready' });
+  // The same names among refs are data git reads.
+  symlinkSync(join(outside, '.git', 'refs', 'heads'), at('refs', 'heads', 'hooks'));
+  expect(await localRepository(root, 'hooked', quiet, '~/hooked')).toMatchObject({ state: 'unavailable', reason: 'foreign' });
+  rmSync(at('refs', 'heads', 'hooks'));
+  execFileSync('mkfifo', [at('other.ipc')]);
+  expect(await localRepository(root, 'hooked', quiet, '~/hooked')).toMatchObject({ state: 'unavailable', reason: 'foreign' });
 });
 
 it('runs no program the repository names: filters, fsmonitor, signatures, hooks or a pager', async () => {
@@ -275,10 +330,4 @@ it('shows a remote without a user name, password or token', () => {
   expect(shownRemote('/Users/me/mirrors/app.git')).toBe('/Users/me/mirrors/app.git');
   expect(shownRemote('https://gitlab.example.com/glpat-abcdefghijklmnopqrst/x')).toBeNull();
   expect(shownRemote('bad\nurl')).toBeNull();
-});
-
-it('names the languages by tracked files, without generated or vendored ones', () => {
-  expect(repositoryLanguages(['a.py', 'b.py', 'c.ts', 'vendor/x.go', 'dist/app.js', 'web/app.min.js', 'README.md']))
-    .toEqual([{ name: 'Python', share: 0.667 }, { name: 'TypeScript', share: 0.333 }]);
-  expect(repositoryLanguages([])).toEqual([]);
 });

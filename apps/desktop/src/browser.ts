@@ -8,8 +8,9 @@ import {
 } from '@flow/shared';
 import { pageScript, pageWorld } from './browser-page';
 import {
-  cookieSite, externalScheme, frameAllowed, localOrigin, navigationAllowed, originOf, plainUserAgent, readAddress, requestAllowed, type Asker,
+  cookieSite, externalScheme, frameAllowed, localOrigin, navigationAllowed, onlyLooks, originOf, plainUserAgent, readAddress, requestAllowed, withoutSignIn, type Asker,
 } from './browser-policy';
+import { browserReader } from './browser-reader';
 
 // S7-07: the browser built into the window (architecture, «Computer use и браузер»).
 // Tabs live in the core and outlast the window: a process may use them while the window is closed (S7-09).
@@ -29,15 +30,16 @@ type Tab = {
   waiting?: 'signin';
   /** S7-09: the tab of a process run's browser step. Only that step's agent uses it. */
   run?: { id: string; name: string };
-  /**
-   * S7-13: the tab of a run's interface check. It has a profile of its own, in memory, and its pages reach this origin
-   * only: the application on this computer the person approved starting. It opens no other tab.
-   */
-  check?: { origin: string; profile: Session };
+  /** S8-10: a page an observation reads. Nobody sees it, it is in no list of tabs, and it stays on this host. */
+  only?: string;
+  /** Such a page tried to send something and was not let: what it shows may be missing. */
+  sends?: true;
   /** Something was typed in the page the tab shows now; `early`: before the core's page script could watch it. */
   keyed?: true;
   early?: true;
 };
+/** Ways out of a page that belong to no tab, taken away before its own scripts run. */
+const withoutWorkers = 'delete Navigator.prototype.serviceWorker; delete Navigator.prototype.sendBeacon; delete globalThis.SharedWorker; delete globalThis.WebTransport;';
 /** A page may keep this many of the tabs it opened. */
 const maxPopups = 3;
 const quiet = 10_000;
@@ -48,7 +50,6 @@ export type BrowserOptions = {
   window: () => BrowserWindow | undefined;
   publish: (state: BrowserState) => void;
   log: (event: 'blocked' | 'external' | 'download' | 'crashed', data?: Record<string, string>) => void;
-  /** Hosts the system sends the person's Kerberos ticket to without asking (Exchange with Negotiate). */
 };
 
 /** Chromium's network errors: the code only, never the address. */
@@ -63,8 +64,6 @@ export function createBrowser(options: BrowserOptions) {
   /** Where a redirected request started. Request ids only grow: an id at or below `evicted` lost its start. */
   const starts = new Map<number, string>();
   let evicted = 0;
-  /** Hosts the system sends the person's Kerberos ticket to without asking (Exchange with Negotiate). */
-  let tickets = new Set<string>();
   const logged = new Map<string, number>();
   let active: string | null = null;
   let bounds: BrowserBounds = null;
@@ -78,7 +77,8 @@ export function createBrowser(options: BrowserOptions) {
   /** Whether the agent may take a page to this address; the browser tools set it (S7-08). */
   let siteGuard: (url: string) => boolean = () => false;
   let resumed: ((tab: string, run: string) => void) | undefined;
-  const strayed = (tab: Tab, url: string) => tab.check ? originOf(url) !== tab.check.origin : !!tab.agent && !siteGuard(url);
+  const foreign = (tab: Tab | undefined, url: string) => tab?.only !== undefined && URL.parse(url)?.host !== tab.only;
+  const strayed = (tab: Tab, url: string) => tab.only !== undefined ? foreign(tab, url) : !!tab.agent && !siteGuard(url);
 
   // A persistent partition: Electron 45 keeps the cookies of a session from `session.fromPath` in memory only.
   // It lives in the folder Electron keeps its sessions in, `state/electron` of the Flow folder.
@@ -100,7 +100,7 @@ export function createBrowser(options: BrowserOptions) {
       event.preventDefault();
       notice(contents, 'download');
     });
-    profile.webRequest.onBeforeRequest(({ id, url, resourceType, webContents, initiatorOrigin }, reply) => {
+    profile.webRequest.onBeforeRequest(({ id, url, method, resourceType, webContents, initiatorOrigin }, reply) => {
       // A start that was forgotten counts as nowhere: a redirect may not pretend to begin at a guarded address.
       let first = starts.get(id);
       if (first === undefined && id <= evicted) first = 'null:';
@@ -114,10 +114,17 @@ export function createBrowser(options: BrowserOptions) {
       }
       const tab = webContents && byContents.get(webContents.id);
       // A service worker has no tab: it reaches only its own origin, if the person typed it somewhere.
-      const opened = tab ? tab.opened : new Set([...tabs.flatMap(item => [...item.opened])]);
-      const allowed = requestAllowed(url, asker(opened, initiatorOrigin, first));
+      const opened = tab ? tab.opened : new Set([...tabs.flatMap(item => [...item.opened]), ...reader.origins()]);
+      const allowed = looks(tab, { url, method, resourceType }) && requestAllowed(url, asker(opened, initiatorOrigin, first));
       reply({ cancel: !allowed });
       if (!allowed && resourceType === 'mainFrame' && webContents) notice(webContents, 'blocked');
+    });
+    // The sign-in an observation may use is the one of the site it names, not of whatever its page shows from elsewhere.
+    profile.webRequest.onBeforeSendHeaders(({ url, webContents, requestHeaders }, reply) => {
+      reply(webContents && foreign(byContents.get(webContents.id), url) ? { requestHeaders: withoutSignIn(requestHeaders) } : {});
+    });
+    profile.webRequest.onHeadersReceived(({ url, webContents, responseHeaders }, reply) => {
+      reply(webContents && responseHeaders && foreign(byContents.get(webContents.id), url) ? { responseHeaders: withoutSignIn(responseHeaders) } : {});
     });
     const finished = ({ id }: { id: number }) => { starts.delete(id); };
     profile.webRequest.onCompleted(finished);
@@ -126,8 +133,15 @@ export function createBrowser(options: BrowserOptions) {
     if (options.isolated) await profile.setProxy({ mode: 'fixed_servers', proxyRules: 'http://127.0.0.1:1' });
     return profile;
   }
+  /** S8-10: whether the hidden page of an observation may make this request; every other tab may. */
+  function looks(tab: Tab | undefined, request: { url: string; method: string; resourceType: string }) {
+    if (tab?.only === undefined) return true;
+    if (!onlyLooks(request)) { tab.sends = true; return false; }
+    // A frame of another site has a sign-in and workers of its own, and its text is not read.
+    return request.resourceType !== 'subFrame' || !foreign(tab, request.url);
+  }
   function asker(opened: ReadonlySet<string>, initiator?: string, first?: string): Asker {
-    return { opened, tickets, initiator, first };
+    return { opened, initiator, first };
   }
 
   const ready = () => profile ??= prepare().catch(error => { profile = undefined; throw error; });
@@ -213,7 +227,6 @@ export function createBrowser(options: BrowserOptions) {
     if (active === tab.id) active = (tabs[index] ?? tabs[index - 1])?.id ?? null;
     if (shown?.view === tab.view) hide();
     if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close({ waitForBeforeUnload: false });
-    if (tab.check) void tab.check.profile.clearStorageData().catch(() => undefined);
     arrange();
     changed();
   }
@@ -224,8 +237,7 @@ export function createBrowser(options: BrowserOptions) {
     // A window a page opens becomes a tab of its own, without a handle on the page that opened it.
     // A guarded address opens only from a page of its own origin, and only when the frame that asks is that page too.
     contents.setWindowOpenHandler(({ url, referrer }) => {
-      // A check's tab keeps to its own profile: a window of its page would open in the person's.
-      if (tab.check) {
+      if (tab.only !== undefined) {
         notice(contents, 'popups');
         return { action: 'deny' };
       }
@@ -242,7 +254,7 @@ export function createBrowser(options: BrowserOptions) {
     });
     contents.on('will-frame-navigate', event => {
       const allowed = (event.isMainFrame ? navigationAllowed : frameAllowed)(event.url, asker(tab.opened, event.initiator?.origin ?? 'null'));
-      if (allowed && !(event.isMainFrame && strayed(tab, event.url))) return;
+      if (allowed && !(event.isMainFrame ? strayed(tab, event.url) : foreign(tab, event.url) && /^https?:/i.test(event.url))) return;
       event.preventDefault();
       if (event.isMainFrame) notice(contents, !allowed && externalScheme(event.url) ? 'external' : allowed ? 'site' : 'blocked', event.url);
     });
@@ -319,9 +331,9 @@ export function createBrowser(options: BrowserOptions) {
     contents.once('destroyed', () => forget(tab));
   }
 
-  /** S7-13: a profile for one interface check, in memory: no cookies of the person, no permissions, only `origin`. */
-  function checkProfile(origin: string) {
-    const profile = session.fromPartition('flow-check-' + randomUUID(), { cache: false });
+  /** A profile in memory without anybody's sign-in, for a reading (S8-10). */
+  function emptyProfile(name: string, permit: (url: string, profile: Session) => boolean | Promise<boolean>) {
+    const profile = session.fromPartition(name + randomUUID(), { cache: false });
     profile.setPermissionCheckHandler(() => false);
     profile.setPermissionRequestHandler((_contents, _permission, reply) => reply(false));
     profile.setDevicePermissionHandler(() => false);
@@ -332,38 +344,76 @@ export function createBrowser(options: BrowserOptions) {
       event.preventDefault();
       notice(contents, 'download');
     });
-    profile.webRequest.onBeforeRequest(({ url, resourceType, webContents }, reply) => {
-      const allowed = originOf(url) === origin || url.startsWith('data:') || url.startsWith('blob:' + origin + '/');
-      reply({ cancel: !allowed });
-      if (!allowed && resourceType === 'mainFrame' && webContents) notice(webContents, 'blocked');
+    profile.webRequest.onBeforeRequest(({ url, method, resourceType, webContents }, reply) => {
+      const answer = (allowed: boolean) => {
+        reply({ cancel: !allowed });
+        if (!allowed && resourceType === 'mainFrame' && webContents) notice(webContents, 'blocked');
+      };
+      const allowed = looks(webContents && byContents.get(webContents.id), { url, method, resourceType }) && permit(url, profile);
+      if (typeof allowed === 'boolean') answer(allowed);
+      else void allowed.then(answer, () => answer(false));
     });
     return profile;
   }
-
-  async function open(url?: string, opened: Set<string> = new Set(), opener?: string, agent = false,
-    run?: Tab['run'], check?: string): Promise<{ refused: BrowserRefusal } | { id: string }> {
-    if (closed) throw new Error('Closed');
-    if (check && tabs.length >= maxBrowserTabs) return { refused: 'full' };
-    const own = check ? checkProfile(check) : undefined;
-    const profile = own ?? await ready();
-    if (tabs.length >= maxBrowserTabs) return { refused: 'full' };
+  /** A page of the outside world: no Node, no bridge, no plugins. */
+  function guest(profile: Session, extra: Electron.WebPreferences = {}) {
     const view = new WebContentsView({
       webPreferences: {
         session: profile, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false,
         nodeIntegrationInWorker: false, webviewTag: false, devTools: false, webSecurity: true, allowRunningInsecureContent: false,
         experimentalFeatures: false, plugins: false, spellcheck: false, disableDialogs: true, navigateOnDragDrop: false,
-        safeDialogs: true, autoplayPolicy: 'document-user-activation-required',
+        safeDialogs: true, autoplayPolicy: 'document-user-activation-required', ...extra,
       },
     });
     view.setBackgroundColor('#FFFFFF');
     view.webContents.setWebRTCIPHandlingPolicy('default_public_interface_only');
+    return view;
+  }
+
+  /** S8-10: pages and interfaces an observation reads, with the person's sign-in only where they allowed it. */
+  const reader = browserReader({
+    isolated: options.isolated, person: ready, emptyProfile,
+    async hidden(profile, opened, host) {
+      // A page nobody looks at must still draw itself, or half of today's sites stay empty.
+      const view = guest(profile, { backgroundThrottling: false });
+      const tab: Tab = { id: randomUUID(), view, opened, starts: new Map(), only: host };
+      view.webContents.setAudioMuted(true);
+      view.setBounds({ x: 0, y: 0, width: 1280, height: 1600 });
+      // A service worker the site left in the person's browser would send in place of the page, past the rules for this
+      // tab: the page is loaded around it and gets no way to call one.
+      const { debugger: protocol } = view.webContents;
+      try {
+        await view.webContents.loadURL('about:blank');
+        protocol.attach('1.3');
+        await protocol.sendCommand('Network.enable', { maxTotalBufferSize: 0 });
+        await protocol.sendCommand('Network.setBypassServiceWorker', { bypass: true });
+        await protocol.sendCommand('Page.enable');
+        await protocol.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: withoutWorkers });
+      } catch (error) {
+        if (!view.webContents.isDestroyed()) view.webContents.close({ waitForBeforeUnload: false });
+        throw error;
+      }
+      watch(tab);
+      return { contents: view.webContents, strayed: () => tab.notice === 'site' || tab.notice === 'blocked', sends: () => !!tab.sends, close() {
+        for (const [key, value] of byContents) if (value === tab) byContents.delete(key);
+        if (!view.webContents.isDestroyed()) view.webContents.close({ waitForBeforeUnload: false });
+      } };
+    },
+  });
+
+  async function open(url?: string, opened: Set<string> = new Set(), opener?: string, agent = false,
+    run?: Tab['run']): Promise<{ refused: BrowserRefusal } | { id: string }> {
+    if (closed) throw new Error('Closed');
+    const profile = await ready();
+    if (tabs.length >= maxBrowserTabs) return { refused: 'full' };
+    const view = guest(profile);
     // A window the page of an agent's tab opens is the agent's too: its sites stay as limited.
     const parent = tabs.find(item => item.id === opener);
     const driven = agent || !!parent?.agent;
     // A page of a run's tab opens windows of that run.
     const owner = run ?? parent?.run;
     const tab: Tab = { id: randomUUID(), view, opened, starts: new Map(), ...(opener && { opener }), ...(driven && { agent: true as const }),
-      ...(owner && { run: { ...owner } }), ...(check && own && { check: { origin: check, profile: own } }) };
+      ...(owner && { run: { ...owner } }) };
     tabs.push(tab);
     // A tab opened while the window is closed is as silent as the others.
     if (!options.window()) view.webContents.setAudioMuted(true);
@@ -436,22 +486,11 @@ export function createBrowser(options: BrowserOptions) {
     async open(url: string, local?: string, run?: { id: string; name: string }) {
       return open(url, new Set(local ? [local] : []), undefined, true, run);
     },
-    /**
-     * S7-13: the tab of a run's interface check, on the address of the application the person approved starting.
-     * Its profile is its own and lives in memory; its pages reach that application only.
-     */
-    async openCheck(url: string, run: { id: string; name: string }) {
-      const origin = localOrigin(url);
-      if (!origin || originOf(url) !== origin) return { refused: 'address' as const };
-      return open(url, new Set([origin]), undefined, true, run, origin);
-    },
     /** A tab the core opened for a run, once its work is done. */
     close(id: string) {
       const tab = tabs.find(item => item.id === id);
       if (tab) forget(tab);
     },
-    /** The origin a check's tab keeps to; undefined for every other tab. */
-    checkOrigin: (id: string) => tabs.find(item => item.id === id)?.check?.origin,
     /** The person signed in: the tab no longer waits (S7-09). */
     release(id: string) {
       const tab = tabs.find(item => item.id === id);
@@ -506,10 +545,7 @@ export function createBrowser(options: BrowserOptions) {
   return {
     state,
     agent,
-    /** The hosts the system gives the Kerberos ticket to, as the core configured them. */
-    setTickets(hosts: readonly string[]) {
-      tickets = new Set(hosts.map(name => name.trim().toLowerCase().replace(/\.$/, '')).filter(Boolean));
-    },
+    read: reader.read,
     /** The window closed, or its page went away and the window stays: no tab is shown until the interface places one again. */
     detach(window?: BrowserWindow) {
       bounds = null;
@@ -525,9 +561,11 @@ export function createBrowser(options: BrowserOptions) {
     },
     handlers: {
       'browser.state': () => state(),
-      'browser.open': async ({ address: input }: { address: string }) => {
-        const read = address(input);
+      'browser.open': async ({ address: input, link }: { address: string; link?: true }) => {
+        // S8-02: a link of an agent's answer is not the person's typing, so it opens nothing on this computer.
+        const read = link ? readAddress(input) : address(input);
         if ('refused' in read) return { refused: read.refused };
+        if (link && read.local) return { refused: 'local' as const };
         const result = await open(read.url, new Set(read.local ? [read.local] : []));
         return { refused: 'refused' in result ? result.refused : null };
       },
@@ -588,6 +626,7 @@ export function createBrowser(options: BrowserOptions) {
     async close() {
       closed = true;
       if (pending) clearTimeout(pending);
+      await reader.close();
       for (const tab of [...tabs]) forget(tab);
       const current = await profile?.catch(() => undefined);
       if (!current) return;

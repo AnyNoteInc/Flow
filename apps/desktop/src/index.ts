@@ -1,11 +1,10 @@
 import { visibleLog } from './log-access';
 import { activityService } from './activity';
 import { settingsTransfer } from './settings-transfer';
+import { pageMark } from './question-pages';
 import { externalTools, type ExternalTools } from './tool-access';
-import { serverPeer, trainingSecrets } from './server-peer';
-import { liveMcp } from './live-mcp';
-import { importedServers } from './imported-servers';
-import { serverTrust, type ServerTrust } from './server-trust';
+import { callNews } from './stored-calls';
+import { mcpServers, serverActive, type McpServers } from './mcp-servers';
 import { projectWorkspaces, type ProjectWorkspaces } from './project-workspaces';
 import { prepareWorkspace } from '@flow/engine';
 import { authorizeLocalRestore, maintenance } from './maintenance';
@@ -13,6 +12,7 @@ import { roleBindings, type RoleBindings } from './role-bindings';
 import { profileService, type ProfileService } from './profiles';
 import { teamPackages, type TeamPackages } from './team-packages';
 import { processMemories } from './process-memory';
+import { codexMemoryFiles } from './codex-files';
 import { localProject, toolRules } from './access';
 import { preferences, systemPreferences } from './preferences';
 import { menuBar } from './menu-bar';
@@ -21,45 +21,48 @@ import { defaultPolicy, toolAuthority } from '@flow/mcp';
 import { lstat } from 'node:fs/promises';
 import { homedir, hostname } from 'node:os';
 import { basename, join, resolve } from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, powerMonitor, protocol, safeStorage, session, shell, Tray, utilityProcess } from 'electron';
-import { closedFolders, createConfigService, smokeHome } from '@flow/config';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, protocol, safeStorage, session, shell, Tray, utilityProcess } from 'electron';
+import { createConfigService, smokeHome, watchMemory } from '@flow/config';
 import { supportArchive } from './support';
 import { localNetwork } from '@flow/integrations';
+import { createScreenLock } from '@flow/screen';
 import { createRedactor, createSessionLogger } from '@flow/logging';
 import { authorizeReplayDelivery } from '@flow/integrations';
-import { audiences, openStorage, type Storage } from '@flow/db';
-import { events, ipcFailure, observabilityConnection, type EventChannel, type FlowEvents } from '@flow/shared';
+import { openStorage, type Storage } from '@flow/db';
+import { events, ipcFailure, releaseName, type EventChannel, type FlowEvents } from '@flow/shared';
 import { enrollApiKey } from './enroll';
 import { createProcesses } from './processes';
-import { companyFacts, processScope } from './repositories';
+import { processScope } from './repositories';
 import { startEngine } from './engine';
 import { startMcp } from './mcp';
 import { startAgent } from './agent';
+import { computerAccess, type ComputerAccess } from './computer-access';
+import { ownBundleIds } from './own-bundle';
 import { createSystemVault, memoryVault, type Vault } from './secrets';
 import { testEncryption, testVault } from './test-vault';
 import { localFolderHandlers } from './local-folders';
+import { localPaths, localRepositories, placePerimeter, repositoryPerimeter } from './watch-local';
+import { appReader, maskLines, observationReader, toolReader } from './watch-read';
 import { localBranchHandlers } from './local-branches';
+import { localHistoryHandlers } from './local-history';
 import { authorizedBrowserStep } from './agent-scope';
-import { companyConnections } from './company-connections';
-import { authorizeCompanyDelivery } from './company-delivery';
-import { companyQueries, type CompanyQueries } from './company-queries';
-import { companySources } from './company-sources';
-import { channelProcess, exchangeSignIn, negotiateServers, telegramSecrets, ticketAllowlist } from './channel-process';
-import { telegramSessions } from './telegram-sign-in';
+import { authorizeOldDelivery } from './delivery';
+import { clearRetiredConnections } from './retired-connections';
 import { requestChannels } from './channels';
 import { dispatch, type Handlers } from './gateway';
 import { rehearsalCodex } from './codex-binary';
 import { consumeTestProfile } from './test-profile';
 import { loginPath } from './tool-path';
-import { updates } from './updates';
+import { updateNetwork, updateService, type UpdateService } from './updates';
 import { isUiDocument, uiUrl } from './ui-protocol';
 import { acquireProfile, finalize, protectQuit } from './lifecycle';
 import { isolateSession, isolateWindow } from './renderer-security';
 import { createBrowser } from './browser';
 import { browserTools } from './browser-tools';
-import { connectionChecks, extensionUsageOf, loadedSkillNames } from './extension-usage';
+import { outsideNotices } from './outside-notices';
+import { extensionUsageOf, loadedSkillNames } from './extension-usage';
 
-declare const UPDATE_BASE_URL: string;
+declare const APP_BUILD: string;
 declare const QA_REPLAY: boolean;
 declare const CODEX_VERSION: string;
 declare const N8N_VERSION: string;
@@ -76,7 +79,8 @@ const home = !app.isPackaged && process.env.FLOW_CODEX_MODE === 'smoke' ? smokeH
 const enrollment = process.argv.includes('--store-api-key');
 app.enableSandbox();
 // The built-in browser keeps cookies encrypted with a key from the system keychain. A test profile does not touch the keychain.
-if (testBuild && process.platform === 'darwin') app.commandLine.appendSwitch('use-mock-keychain');
+const training = testBuild || !app.isPackaged && process.env.FLOW_CODEX_MODE === 'replay';
+if (training && process.platform === 'darwin') app.commandLine.appendSwitch('use-mock-keychain');
 if (!acquireProfile(app, home, enrollment)) {
   app.exit(0);
 } else {
@@ -117,8 +121,7 @@ function startEnrollment(vault: Vault) {
 
 function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>, bindings: string) {
   let storage: Storage | undefined;
-  let servers: ServerTrust | undefined;
-  let imports: ReturnType<typeof liveMcp> | undefined;
+  let servers: McpServers | undefined;
   let teams: TeamPackages | undefined;
   let profiles: ProfileService | undefined;
   let bindingsForRoles: RoleBindings | undefined;
@@ -128,13 +131,13 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
   let processes: Awaited<ReturnType<typeof createProcesses>> | undefined;
   let engine: ReturnType<typeof startEngine> | undefined;
   let agent: ReturnType<typeof startAgent> | undefined;
+  let programs: ComputerAccess | undefined;
   let gateway: Awaited<ReturnType<typeof startMcp>> | undefined;
   let dailyBackup: NodeJS.Timeout | undefined;
   let upkeep: ReturnType<typeof maintenance> | undefined;
   let activity: ReturnType<typeof activityService> | undefined;
   let pendingBackup: Promise<void> | undefined;
-  let company: ReturnType<typeof companySources> | undefined;
-  let queries: CompanyQueries | undefined;
+  let updates: UpdateService | undefined;
 
   const replay = QA_REPLAY || (!app.isPackaged && process.env.FLOW_CODEX_MODE === 'replay');
   // Nothing of a test profile leaves this computer, whichever Codex answers in it.
@@ -150,17 +153,25 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     buildMenu: items => Menu.buildFromTemplate(items),
     dock: process.platform === 'darwin' ? app.dock : undefined,
     windowOpen: () => mainWindow !== undefined,
-    open: () => {
-      if (!mainWindow) openWindow();
-      else { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); }
-    },
+    open: showWindow,
     quit: () => app.quit(),
     status: () => {
       try {
-        return { running: storage?.runs.overview().totals.running ?? 0, pending: storage?.inbox.list({ status: 'pending' }).length ?? 0 };
+        const update = updates?.available();
+        return { running: storage?.runs.overview().totals.running ?? 0, pending: (storage?.inbox.list({ status: 'pending' }, { owner: agent?.owner() }).length ?? 0) + (programs?.waiting() ?? 0) + (browserAgent?.waiting() ?? 0) + (processes?.watchesWaiting() ?? 0), ...(update && { update }) };
       } catch { return { running: 0, pending: 0 }; }
     },
   });
+  function showWindow(address?: string) {
+    if (!mainWindow) { openWindow(address); return; }
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+    if (address) void mainWindow.loadURL(uiUrl + address).catch(() => {});
+  }
+  // S8-08: the agent waits, and the person may be in another program. The words never name what is on the card.
+  const outside = outsideNotices({ wanted: () => system.notifies() && !isolated && !mainWindow?.isFocused() && Notification.isSupported(),
+    create: text => new Notification({ title: 'Поток', body: text }), open: showWindow });
+  function attention(text: string, address: string) { if (system.notify('inbox')) outside(text, address); }
   let barRefresh: NodeJS.Timeout | undefined;
   const refreshBar = () => {
     barRefresh ??= setTimeout(() => { barRefresh = undefined; bar.refresh(); }, 300);
@@ -182,11 +193,11 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     log: (event, data) => logs.log('warn', 'browser.' + event, browserLogs[event], data && { data }),
   });
   function publish<E extends EventChannel>(channel: E, payload: FlowEvents[E]) {
-    if (['runs.changed', 'inbox.changed', 'inbox.new', 'inbox.publication', 'inbox.command'].includes(channel)) refreshBar();
+    if (['runs.changed', 'inbox.changed', 'inbox.new', 'inbox.publication', 'inbox.command', 'updates.changed', 'computer.reviews', 'browser.reviews', 'watches.changed'].includes(channel)) refreshBar();
     if (channel === 'settings.accessChanged') agent?.accessChanged();
     if (channel === 'agent.screen') activity?.screen(payload as FlowEvents['agent.screen']);
     if (['runs.changed', 'run.step', 'runs.capacity', 'settings.changed', 'settings.accessChanged', 'schedules.changed',
-      'comms.changed','agent.screen', 'inbox.changed', 'inbox.publication', 'inbox.command', 'watches.changed', 'chat.changed'].includes(channel)) activity?.schedule();
+      'agent.screen', 'inbox.changed', 'inbox.publication', 'inbox.command', 'watches.changed', 'chat.changed'].includes(channel)) activity?.schedule();
     const contents = mainWindow?.webContents;
     if (!contents || contents.isDestroyed() || !isUiDocument(contents.getURL())) return;
     const update = events[channel].safeParse(payload);
@@ -196,7 +207,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       if ((channel === 'inbox.new' || channel === 'inbox.command' || channel === 'inbox.publication') &&
           update.data && typeof update.data === 'object' && 'status' in update.data && update.data.status === 'pending')
         system.notify('inbox');
-      if (channel === 'watch.hit' && storage?.getSettings('watches').watchLimits?.location === 'both') system.notify('watch');
+      if (channel === 'watch.hit') system.notify('watch');
     }
     catch { /* The window can close during dispatch. State is refreshed on mount. */ }
   }
@@ -204,9 +215,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
   function configReport() {
     const report = config.report();
     const owner = agent?.owner();
-    const registry = servers ?? imports;
-    if (!owner || !registry) return report;
-    const confirmed = new Set(registry.scan(owner).items.filter(item => item.status === 'approved').map(item => item.path));
+    if (!owner || !servers) return report;
+    const confirmed = new Set(servers.scan(owner).items.filter(serverActive).map(item => item.path));
     for (const team of teams?.collect(owner).teams ?? [])
       if (!team.damaged && team.state === 'approved') confirmed.add('packages/' + team.name);
     if (profiles) {
@@ -228,27 +238,28 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     report.loaded.sort();
     return report;
   }
-  const config = createConfigService(home, () => {
+  let notes: ReturnType<typeof watchMemory> | undefined;
+  const config = createConfigService(home, onlyProcesses => {
     let report;
     try { report = configReport(); } catch {
       report = config.report();
       report.errors.push({ path: '.', message: 'Не удалось повторно проверить источники.' });
     }
-    try { agent?.rebuild(); } catch {
-      logs.log('error', 'profile.failed', 'Не удалось обновить профиль Codex');
-      report.errors.push({ path: 'state/codex', message: 'Не удалось обновить профиль Codex.' });
+    // The profile of Codex and the servers are made of the other files (S8-11).
+    if (!onlyProcesses) {
+      try { agent?.rebuild(); } catch {
+        logs.log('error', 'profile.failed', 'Не удалось обновить профиль Codex');
+        report.errors.push({ path: 'state/codex', message: 'Не удалось обновить профиль Codex.' });
+      }
+      try { servers?.refresh(); } catch { logs.log('warn', 'mcp.refresh.failed', 'Не удалось обновить список серверов'); }
     }
-    try { servers?.refresh(); } catch { logs.log('warn', 'mcp.refresh.failed', 'Не удалось обновить список серверов'); }
-    imports?.refresh();
     processes?.configChanged();
     publish('config.changed', report);
-    if (!replay) publish('mcp.changed', null);
-    logs.log(report.errors.length ? 'warn' : 'info', 'config.changed', 'Файлы настроек изменились', {
+    if (!onlyProcesses || report.errors.length) logs.log(report.errors.length ? 'warn' : 'info', 'config.changed', 'Файлы настроек изменились', {
       data: { loaded: report.loaded.length, pending: report.pending.length, errors: report.errors.length },
     });
   }, redactor.containsSecret);
-  const grants=()=>processes?.runAccess()??[];
-  const canShow=(line:FlowEvents['log.append'])=>visibleLog(storage,grants,line);
+  const canShow = (line: FlowEvents['log.append']) => visibleLog(storage, line);
   const logs = createSessionLogger(home, {
     redactor,
     deferRetention: true,
@@ -275,13 +286,13 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     clearInterval(dailyBackup);
     clearTimeout(barRefresh);
     bar.close();
-    external?.close();
-    servers?.close();
-    imports?.cancel();
+    external?.reset();
+    servers?.cancel();
+    await updates?.close();
     await upkeep?.drain();
     await finalize([
-      [() => config.close(), () => processes?.browserSteps?.close(), () => browserAgent?.close(), () => browser.close(), () => pendingBackup, () => company?.close(), () => queries?.close(), () => processes?.close(), () => engine?.close(), () => agent?.close()],
-      [() => projects?.close(), async () => { await imports?.drain(); await vault.drain(); }, () => gateway?.close()],
+      [() => config.close(), () => notes?.close(), () => processes?.browserSteps?.close(), () => browserAgent?.close(), () => browser.close(), () => pendingBackup, () => processes?.close(), () => engine?.close(), () => agent?.close()],
+      [() => projects?.close(), () => vault.drain(), () => gateway?.close()],
       [() => activity?.close()],
       [() => logs.log('info', 'core.stop', 'Сеанс завершён')],
       [() => logs.close()],
@@ -298,20 +309,19 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
   function createHandlers(db: Storage, revokeTools: () => void): Handlers {
     return {
       ...preferences(home, db, system, { codex: CODEX_VERSION, n8n: N8N_VERSION, node: N8N_NODE }, redactor, path => shell.openPath(path)),
-      ...updates(app.getVersion(), app.isPackaged && !isolated ? UPDATE_BASE_URL : '', () => db.getSettings('updates').updateChannel ?? 'pilot'),
+      ...updates!.handlers,
       'engine.status': () => engine!.status(),
       'logs.list': async filter => {
         const rows=await logs.list(filter);
         if (filter?.kind!=='run') return rows;
-        const access=grants();
-        return rows.filter(row=>db.runs.visible(row.id,access));
+        return rows.filter(row => db.runs.visible(row.id));
       },
       'logs.query': async filter => (await logs.query(filter,canShow)).filter(canShow),
       'logs.exportForSupport': session => supportArchive(home, logs, session,db),
       'settings.get': group => db.getSettings(group),
       'settings.set': async (...args) => {
-        if (!replay && args[0] === 'data' && (args[1].workspace || args[1].runRetentionDays))
-          throw new Error('Test profile required');
+        // Copies of repositories are bound to their folder, so only the training profile moves them.
+        if (!replay && args[0] === 'data' && args[1].workspace) throw new Error('Test profile required');
         if (args[0] === 'data' && args[1].workspace) await prepareWorkspace(home, args[1].workspace);
         if (args[0] === 'memory' && agent) await agent.saveMemory(args[1], () => db.setSettings(...args));
         else if (args[0] === 'codex' && args[1].slots !== undefined && engine && processes) {
@@ -321,10 +331,12 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
           projects?.resize();
         } else db.setSettings(...args);
         if (args[0] === 'watches') processes?.configureSources();
+        if (args[0] === 'updates') void updates?.configured(args[1]);
         if (args[0] === 'codex' && args[1].presets) processes?.profilesChanged();
         if (args[0] === 'data') {
           logs.configure(args[1]);
-          if (args[1].runRetentionDays) upkeep?.collect();
+          // The history cannot be brought back: a real one is cleaned at the next start or day, not by a slip in a list.
+          if (replay && args[1].runRetentionDays) upkeep?.collect();
         }
         if (args[0] === 'general') system.apply(db.getSettings('general'));
         logs.log('info', 'settings.changed', 'Настройки сохранены', {
@@ -344,7 +356,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     };
   }
 
-  function openWindow() {
+  function openWindow(address = '') {
     if (shutdown.exiting() || mainWindow) return;
     const window = new BrowserWindow({
       title: 'Поток',
@@ -382,7 +394,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       window.show();
       logs.log('info', 'window.ready', 'Главное окно открыто');
     });
-    void window.loadURL(uiUrl).catch(() => {
+    void window.loadURL(uiUrl + address).catch(() => {
       // Closing the window while it loads fails the load too (ERR_FAILED), a moment before the
       // window is gone. Only a window that is still there means the interface itself is broken.
       setTimeout(() => {
@@ -401,8 +413,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     } : undefined);
     const db = await openStorage(home, {
       mode: replay ? 'replay' : 'live',
-      authorizeDelivery: replay ? authorizeReplayDelivery : authorizeCompanyDelivery,
-      authorizeRestore: replay ? authorizeLocalRestore : undefined,
+      authorizeDelivery: replay ? authorizeReplayDelivery : authorizeOldDelivery,
+      authorizeRestore: authorizeLocalRestore,
       migrationsFolder: join(__dirname, 'migrations'),
       nativeBinding: join(bindings, 'better_sqlite3.node'),
     });
@@ -413,11 +425,12 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       projects = projectWorkspaces(home, db);
       projects.recover();
     }
-    upkeep = maintenance(home, db, replay, async () => {
+    upkeep = maintenance(home, db, async () => {
       if (shutdown.exiting() || !mainWindow) return false;
       const { response } = await dialog.showMessageBox(mainWindow, {
-        type: 'warning', message: 'Сбросить временное состояние «Потока»?',
-        detail: 'Остановим прогоны и закроем приложение. Удалятся история чатов, прогоны, предложения, решения, учебная почта, переписка, квитанции, сессия Telegram, снимки и память Codex. Настройки, Markdown в memory/, процессы, журналы и резервная копия сохранятся.',
+        type: 'warning', message: 'Сбросить состояние «Потока»?',
+        detail: 'Остановим прогоны и закроем приложение. Навсегда удалятся чаты, прогоны со снимками, карточки «Входящих», журнал решений, статистика и память Codex. Опубликованные процессы остановятся, их нужно будет опубликовать заново. ' +
+          'Настройки, заметки в memory/, процессы, серверы MCP, ветки репозиториев, журналы и резервные копии останутся.',
         buttons: ['Отмена', 'Сбросить и закрыть'], defaultId: 0, cancelId: 0,
       });
       return response === 1 && !shutdown.exiting();
@@ -441,8 +454,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     logs.configure(db.getSettings('data'));
     logs.attachIndex(db.logs);
     logs.log('info', 'storage.ready', 'Базы данных готовы');
-    activity = activityService(db, logs, () => publish('activity.changed', null),
-      ()=>audiences(db.runs.mode,grants()));
+    activity = activityService(db, logs, () => publish('activity.changed', null));
     await activity.start();
     const tools = toolAuthority({
       // A live Codex works longer than a recorded one (S6-17.3e4).
@@ -452,17 +464,18 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       current(subject) {
         if (shutdown.exiting() || !agent?.activeSubject(subject) || (subject.profileSlot && !bindingsForRoles?.live(subject))) return false;
         // S7-09: n8n waits while the core runs a browser step, so its run is waiting, not running.
-        // S7-13: the run of an interface check waits on its verify step and runs, with a tab of its own.
-        if (subject.area === 'browser' && subject.runId) return !!authorizedBrowserStep(db, subject) || !!processes?.checkSubject(subject);
+        if (subject.area === 'browser' && subject.runId) return !!authorizedBrowserStep(db, subject);
         if (subject.runId) {
           const run = db.runs.get(subject.runId);
-          return !!run.version && run.status === 'running' && run.workflowId === subject.workflowId;
+          // S8-06: an agent whose call waited for the person finishes its step while n8n holds the execution.
+          return !!run.version && run.workflowId === subject.workflowId &&
+            (run.status === 'running' || run.status === 'waiting' && db.runs.activeStep(run.id)?.kind === 'agent');
         }
         return true;
       },
-      operations: () => ({ ...processes?.tools, ...browserAgent?.tools }),
+      operations: () => ({ ...processes?.tools, ...browserAgent?.tools, ...programs?.tools }),
       isolated: () => !!gateway?.available() && !shutdown.exiting(),
-      external: subject => external?.operations(subject) ?? imports?.operations(subject) ?? [],
+      external: subject => external?.operations(subject) ?? [],
       audit(entry) {
         db.permissions.audit(entry);
         const { status, name, subject } = entry;
@@ -474,9 +487,20 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       },
     });
     if (app.isPackaged || process.env.FLOW_CODEX_MODE !== 'smoke') {
-      gateway = await startMcp(home, logs, redactor, () => {
-        try { agent?.gatewayLost(); } catch { logs.log('error', 'profile.failed', 'Не удалось отключить шлюз'); }
-      }, tools, replay);
+      const linked = (change: () => void) => {
+        try { change(); } catch { logs.log('error', 'profile.failed', 'Не удалось переключить шлюз'); }
+        servers?.linked();
+      };
+      gateway = await startMcp({
+        fork: () => utilityProcess.fork(join(__dirname, 'mcp-gateway.cjs'), [], {
+          serviceName: 'Flow MCP', cwd: home, stdio: 'ignore',
+          // S8-06: the gateway holds the connections to the person's MCP servers; a test build reaches this computer only.
+          env: { ...(isolated && { FLOW_MCP_LOOPBACK: '1' }), HOME: home, USERPROFILE: home, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
+        }),
+        logs, redactor, tools,
+        lost: () => { linked(() => agent?.gatewayLost()); }, back: endpoint => { linked(() => agent?.gatewayBack(endpoint)); },
+        session: (connection, session) => { servers?.renewed(connection, session); },
+        changed: connection => { void servers?.listed(connection).catch(() => logs.log('warn', 'mcp.refresh.failed', 'Не удалось обновить список инструментов')); } });
     }
     if (shutdown.exiting()) return;
     const found = await toolPath;
@@ -487,19 +511,28 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     // S7-11: Flow's branches of those repositories, in its own clone; a push waits in «Входящие».
     db.branches.recover();
     const branches = localBranchHandlers({ db, home, folders, owner: generation => agent?.owner(generation), local: replay,
-      changed: () => publish('inbox.pushes', null), sensitive: text => redactor.containsSecret(text),
+      changed: () => publish('inbox.pushes', null), leaving: async branch => { await agent?.leaveBranch(branch); }, sensitive: text => redactor.containsSecret(text),
       // The code of the repository no longer goes to Codex: a turn of a session in one of its branches stops now.
       sealed: repository => void Promise.resolve().then(async () => {
         const state = await agent?.handlers['chat.state']!('main');
         const route = state?.route;
         if (state?.busy && route?.kind === 'branch' && db.branches.branch(route.branch)?.repository === repository) await agent?.handlers['chat.cancel']!('main');
       }).catch(() => logs.log('warn', 'repos.perimeter', 'Не удалось остановить ход сессии в ветке')) });
+    const withScreen = createScreenLock();
+    programs = computerAccess({ store: db.computer, owner: generation => agent?.owner(generation), own: ownBundleIds(), enabled: db.access.application,
+      redact: redactor.text, withScreen, changed: () => publish('computer.reviews', null),
+      decided: (...decision) => agent?.decided(...decision) ?? false,
+      log: (event, data) => {
+        if (event === 'review') attention('Агент в чате ждёт вашего решения.', '#/overview');
+        logs.log('info', 'computer.' + event, {
+        review: 'Агент ждёт решения о программе', approve: 'Человек разрешил работу в программе', look: 'Человек разрешил только смотреть', reject: 'Человек отказал',
+        expire: 'Карточка истекла', refused: 'Агента не пустили в программу', acts: 'Агент работает в программе', looks: 'Агент смотрит программу',
+        }[event], { source: 'codex-host', data });
+      } });
     agent = startAgent({ home, logs, publish, redactor, vault, config,
-      watchSession: () => { servers?.cancel(); imports?.cancel(); processes?.watchSession(); }, noteMessage: activity?.message,
+      watchSession: () => { servers?.cancel(); external?.reset(); processes?.watchSession(); }, noteMessage: activity?.message,
       conversations: { history: db.chats, projects, repo: () => replay && db.access.repo(localProject.id), targets: () => processes?.targets() ?? [],
-        ...(!replay && { kinds: ['personal', 'process', 'design', 'watch', 'mcp', 'branch'] as const, facts: () => companyFacts(db),
-          personalMcp: (user: string) => !!imports?.scan(user).items.some(({ server, status }) =>
-            status === 'approved' && server.roles.includes('chat') && !server.projects.length && !server.workflows.length) }),
+        ...(!replay && { kinds: ['personal', 'process', 'branch'] as const }),
         disconnect: () => processes?.closeSessionRuns(),
         workspace: () => db.getSettings('data').workspace ?? 'workspace',
         runTitle: id => { try { return db.runs.get(id).event.title; } catch { return undefined; } },
@@ -511,18 +544,10 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         },
         branch: id => branches.chat(id),
         dispatch: (route, id, valid) => processes?.dispatchMessage(route, id, valid) },
-      readMemory: () => db.getSettings('memory'), tools, endpoint: gateway?.endpoint,
+      branchPlace: branches.place,
+      readMemory: () => db.getSettings('memory'), tools, endpoint: gateway?.endpoint(), programs, application: db.access.application,
+      removed: conversation => { browserAgent?.forget(conversation); external?.forget(conversation); },
       audit: action => db.trackProcessMemory(action, 'codex-runs') });
-    if (!isolated) imports = liveMcp({
-      home, db, redactor, vault, owner: agent.owner,
-      open: url => shell.openExternal(url),
-      online: () => !shutdown.exiting() && !!gateway?.available(),
-      changed() {
-        tools?.refresh();
-        publish('mcp.changed', null);
-        publish('config.changed', configReport());
-      },
-    });
     if (replay) teams = teamPackages(home, db, agent.owner, redactor, () => {
       servers?.refresh();
       processes?.profilesChanged();
@@ -531,99 +556,88 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       if (!processes) throw new Error('Workflows not ready');
       return processes.stageWorkflow(graph);
     });
-    if (replay) servers = serverTrust(home, db, agent.owner, redactor, () => {
-      tools?.refresh();
-      external?.refresh();
-      publish('mcp.changed', null);
-      publish('config.changed', configReport());
-    }, gateway?.endpoint ? serverPeer(gateway.upstream, redactor, trainingSecrets) : undefined, teams);
+    // S8-06: one registry of MCP servers for every build. A test profile keeps their keys in memory and gives programs its own folder.
+    servers = mcpServers({
+      home, db, redactor, teams, owner: agent.owner, upstream: gateway?.upstream,
+      vault: isolated ? memoryVault(name => name.startsWith('live-mcp.'), redactor) : vault,
+      person: { home: isolated ? home : homedir(), env: process.env },
+      online: () => !shutdown.exiting() && !!gateway?.available(),
+      open: url => shell.openExternal(url),
+      async confirm({ message, detail, button }) {
+        if (!mainWindow || shutdown.exiting()) return false;
+        const { response } = await dialog.showMessageBox(mainWindow, { type: 'question', message, detail, buttons: ['Отмена', button], defaultId: 0, cancelId: 0 });
+        return response === 1 && !shutdown.exiting();
+      },
+      changed() {
+        tools?.refresh();
+        external?.refresh();
+        processes?.rightsChanged();
+        publish('mcp.changed', null);
+        publish('config.changed', configReport());
+      },
+    });
     if (teams) profiles = profileService(home, db, agent.owner, teams, redactor, () => {
       processes?.profilesChanged();
       tools?.refresh();
       publish('config.changed', configReport());
     });
-    if (profiles && servers) bindingsForRoles = roleBindings(home, db, profiles, servers, redactor);
-    if (servers) external = externalTools({
+    if (profiles) bindingsForRoles = roleBindings(home, db, profiles, servers, redactor);
+    const reachable = () => !!gateway?.available() && !shutdown.exiting();
+    external = externalTools({
       permits: bindingsForRoles?.permits,
       home, db, servers, owner: agent.owner, redactor,
-      current: subject => !!agent?.activeSubject(subject) && !!gateway?.available() && !shutdown.exiting(),
-      reviewed: ({ id, threadId, runId, role }, status) => logs.log('info', 'mcp.review.' + status, {
-        approved: 'Разрешён один вызов', rejected: 'Вызов отклонён', expired: 'Запрос на вызов отменён',
-      }[status], { source: 'mcp-gateway', thread: threadId, run: runId, data: { id, role } }),
+      current: subject => !!agent?.activeSubject(subject) && reachable(),
+      ready: reachable,
+      reviewed(status, { id, threadId, runId, role, reason }) {
+        if (status === 'pending') attention('Агент ждёт решения о вызове на сервере.', '#/inbox');
+        logs.log(status === 'failed' || status === 'unknown' ? 'warn' : 'info', 'mcp.review.' + status, {
+          pending: 'Вызов ждёт решения человека', approved: 'Разрешён один вызов', rejected: 'Вызов отклонён', expired: 'Карточка вызова больше не действует',
+          done: 'Разрешённый вызов выполнен', failed: 'Разрешённый вызов не удался', unknown: 'Неизвестно, выполнен ли разрешённый вызов',
+        }[status], { source: 'mcp-gateway', thread: threadId, run: runId, data: { id, role, ...(reason && { reason }) } });
+      },
+      // S8-06: an approved call has been made, or will never be. The chat or the run that asked for it goes on with the result.
+      decided(result) {
+        if (result.subject.conversation) agent?.decided(result.subject.conversation, callNews(result));
+        else processes?.callDecided?.(result);
+      },
       changed: () => publish('tools.changed', null),
-      permissionsChanged: () => { tools?.refresh(); publish('mcp.changed', null); publish('settings.accessChanged', null); },
+      permissionsChanged: () => { tools?.refresh(); processes?.rightsChanged(); publish('mcp.changed', null); publish('settings.accessChanged', null); },
     });
-    const memories = processMemories(home, db, agent, redactor, logs, () => publish('memory.changed', null),()=>processes?.runAccess()??[]);
-    // S6-17.1: the test build keeps company secrets in memory only, like the team device token.
+    const memories = processMemories(home, db, agent, redactor, logs, () => publish('memory.changed', null),() => processes?.workflowNames() ?? []);
+    notes = watchMemory(home, () => publish('memory.changed', null));
+    const codexFiles = codexMemoryFiles({ home, replay, redactor, owner: agent.owner, open: path => shell.openPath(path),
+      processes: async () => (await agent!.handlers['memory.processes.status']!()).account });
     // S7-08: the agent's tools of the built-in browser. S7-09: the test build keeps service-account passwords, the seal
-    // of browser steps and the n8n credentials as safeStorage ciphers in a file of its FLOW_HOME, so that a run goes on
+    // of browser steps, the n8n credentials and the secrets of connections as safeStorage ciphers in a file of its FLOW_HOME, so that a run goes on
     // after a restart; the OS keychain is not touched.
-    const stepVault = testBuild ? testVault(home, testEncryption(home, safeStorage), name => name.startsWith('browser.') || name.startsWith('n8n.'), redactor) : vault;
+    const stepVault = training ? testVault(home, testEncryption(home, safeStorage), name => /^(?:browser|n8n|company|telegram-db)\./.test(name), redactor) : vault;
     browserAgent = browserTools({
       home, browser: browser.agent, store: db.browser, owner: generation => agent?.owner(generation),
       vault: stepVault,
       runStep: subject => authorizedBrowserStep(db, subject),
-      runCheck: subject => processes?.checkSubject(subject),
       runSending: (run, card) => !!processes?.browserSteps?.sending(run, card),
       runCard: (run, card, kind, outcome) => processes?.browserSteps?.decided(run, card, kind, outcome),
+      decided: (conversation, text, go) => { agent?.decided(conversation, { text, go }); },
       sensitive: text => redactor.containsSecret(text), changed: () => publish('browser.reviews', null),
-      log: (event, data) => logs.log('info', 'browser.agent.' + event, {
+      log: (event, data) => {
+        if (event === 'review' || event === 'signin') attention('Агент ждёт вашего решения.', '#/inbox');
+        logs.log('info', 'browser.agent.' + event, {
         review: 'Агент ждёт решения во «Входящих»', signin: 'Агент ждёт входа человека', login: 'Вход служебной учётной записью',
         stale: 'Страница изменилась: форма не отправлена', submitted: 'Форма отправлена после одобрения', failed: 'Форму не удалось отправить',
-      }[event] ?? 'Браузер агента', { source: 'mcp-gateway', ...(data && { data }) }),
+        }[event] ?? 'Браузер агента', { source: 'mcp-gateway', ...(data && { data }) });
+      },
     });
-    const companyVault = testBuild ? memoryVault(name => name.startsWith('company.') || name.startsWith('telegram-db.'), redactor) : vault;
-    // S6-17.2: the connectors process of the company systems. The test profile reaches loopback only.
-    const connectors = (serviceName: string, mode: 'company' | 'queries') => () => utilityProcess.fork(join(__dirname, 'company-connectors.cjs'), [], {
-        serviceName, cwd: home, stdio: 'ignore',
-        env: { HOME: home, USERPROFILE: home, FLOW_CONNECTOR_MODE: mode, ...(isolated && { FLOW_CONNECTOR_LOOPBACK: '1' }),
-          ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
-      });
-    const polled = companySources({ db, vault: companyVault, logs, fork: connectors('Flow Company Connectors', 'company'),
-      status: (id, online) => publish('connector.status', { id, status: online ? 'online' : 'offline' }) });
-    company = polled;
-    // S6-17.6: Grafana, Elasticsearch and Jaeger for agents, in a process of its own.
-    queries = companyQueries({ db, vault: companyVault, logs, fork: connectors('Flow Company Queries', 'queries') });
-    const observed = queries;
-    // S6-17.5: mail and messengers run in a process of their own, outside the test profile. In it the
-    // process serves «Проверить подключение» only, and reaches loopback only.
-    const channel = (serviceName: string, mail: boolean, env: Record<string, string> = {}) => () =>
-      utilityProcess.fork(join(__dirname, 'company-channel.cjs'), [], {
-        serviceName, cwd: home, stdio: 'ignore', respondToAuthRequestsFromMainProcess: mail,
-        env: { HOME: home, USERPROFILE: home, FLOW_CONNECTOR_MODE: 'channel', ...(isolated && { FLOW_CONNECTOR_LOOPBACK: '1' }), ...env,
-          ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
-      });
-    const channels = {
-      exchange: channelProcess({ fork: channel('Flow Company Mail', true) }),
-      // TDLib is native code from this application's own bundle (S6-17.5b), never from FLOW_HOME.
-      telegram: channelProcess({ fork: channel('Flow Telegram', false, { FLOW_CONNECTOR_HOME: home, FLOW_TDLIB: bindings }),
-        secrets: telegramSecrets(companyVault) }),
-    };
-    const telegram = telegramSessions({ home, channel: channels.telegram, vault: companyVault,
-      connection: name => db.companyConnections.get(name)?.connection,
-      changed: (connection, state) => processes?.sessionChanged(connection, state) });
-    await telegram.sweep(db.companyConnections.list().flatMap(({ connection }) => connection.kind === 'telegram' ? [connection.name] : []))
-      .catch(() => logs.log('warn', 'telegram.sweep.failed', 'Не удалось удалить сессию Telegram без подключения', { source: 'connectors' }));
-    const signIn = exchangeSignIn({ channel: channels.exchange, vault: companyVault });
-    app.on('login', (event, contents, details, info, callback) => {
-      event.preventDefault();
-      void signIn(contents, details, info).then(answer => answer ? callback(answer.user, answer.password) : callback(), () => callback());
-    });
-    // The ticket allowlist is the network service's, not one session's: the built-in browser would send the ticket too,
-    // so it guards these hosts from other sites.
-    const ticketServers = () => {
-      const servers = negotiateServers(db.companyConnections.list().map(view => view.connection));
-      session.defaultSession.allowNTLMCredentialsForDomains(ticketAllowlist(servers));
-      browser.setTickets(servers ? servers.split(',') : []);
-    };
-    ticketServers();
-    powerMonitor.on('suspend', polled.suspend);
-    powerMonitor.on('suspend', observed.stop);
-    powerMonitor.on('resume', polled.resume);
+    // S8-03, S8-04: the secrets of the removed connections leave the keychain once; the start does not wait for it.
+    void clearRetiredConnections({ home, store: db.retiredConnections, vault: stepVault }).then(left => {
+      if (left) logs.log('warn', 'connections.retired', 'Не удалось удалить данные входа убранных подключений. Повторим при следующем запуске.', { data: { left } });
+    }, () => logs.log('warn', 'connections.retired', 'Не удалось удалить файлы убранных подключений. Повторим при следующем запуске.'));
+    // Chromium's NTLM and Kerberos allowlist. An empty list is no list to it: on Windows it then sends the person's
+    // domain credentials to every host of the Local intranet zone. A name that never resolves stands for none.
+    session.defaultSession.allowNTLMCredentialsForDomains('flow.invalid');
+    const serverTools = toolReader({ operations: external.scheduled, ready: reachable,
+      known: (owner, name) => external!.declarations(owner).some(tool => tool.name === name && tool.role === 'chat') }, db.permissions.audit);
     processes = await createProcesses(db, logs, publish, redactor, home,
       (task, signal) => {
-        // S6-17.3d2: outside the test profile the core already scoped the task to the company repository.
-        if (!replay) return agent!.workflow({ ...task, closed: closedFolders(db.folders.list().map(folder => folder.path)) }, signal);
         if (!bindingsForRoles) throw new Error('Local roles unavailable');
         return bindingsForRoles.withRole(task.role, localProject.id, task.threadId, '', { workflow: 'sentry-fix', run: task.runId },
           binding => memories.execute(task.runId, task.role, context => agent!.workflow({ ...task, binding, context }, signal)));
@@ -633,15 +647,24 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         agent!.graphAgent({ ...task, context,
           ...(!replay && { scope: processScope(db, job.workflowId), ...(job.memory && { memory: true as const }) }) }, signal, job)) :
         agent!.graphAgent(task, signal),
-      () => engine?.testRuntime(), () => engine?.restartTestEngine(), agent.assist, agent.acceptedDraft, agent, () => tools?.clear(), memories, bindingsForRoles,
-      { vault: testBuild ? memoryVault(['team-device'], redactor) : vault, version: app.getVersion(),
-        deviceName: hostname().replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 64) || 'Поток' }, polled, channels, observed, browserAgent.tools,
+      () => engine?.testRuntime(), () => engine?.restartTestEngine(), agent.assist, agent.acceptedDraft, { ...agent, withScreen }, () => tools?.clear(), memories, bindingsForRoles,
+      { vault: training ? memoryVault(['team-device'], redactor) : vault, version: app.getVersion(),
+        deviceName: hostname().replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 64) || 'Поток' }, { ...browserAgent.tools, ...programs.tools },
       // S7-09: the browser step's agent works without memory, with the browser tools of its run only, and outside every
       // repository: it reads untrusted pages, so nothing of the code is in its folder or input.
       { tools: browserAgent, vault: stepVault,
         agent: (task, signal, job) => agent!.graphAgent({ ...task, ...(!replay && { scope: { code: false as const, reason: 'none' as const } }) }, signal, job),
         restoreTokens: tokens => engine ? engine.restoreTokens(tokens) : Promise.reject(new Error('No engine')),
-        log: (level, event, message, run) => logs.log(level, event, message, { source: 'engine', run }) });
+        log: (level, event, message, run) => logs.log(level, event, message, { source: 'engine', run }) },
+      { waiting: external.waiting, drop: external.endRun },
+      // S8-10: observations read with the core's own hands; the only words of a hit outside the window are the person's title.
+      { home, window: () => mainWindow, dialog: () => dialog, looks: bundle => programs!.looks(bundle), readable: serverTools.readable, choices: serverTools.readable,
+        program: (bundle, name) => programs!.choose(bundle, name),
+        reader: observationReader({ browser: browser.read, tool: serverTools.read, path: localPaths(home),
+          repository: localRepositories({ db, home, folders }), perimeter: subject => repositoryPerimeter({ db, home, folders }, subject), closed: path => placePerimeter({ db }, path),
+          app: appReader({ looks: bundle => programs!.looks(bundle), withScreen, view: agent.computerView }),
+          mask: text => maskLines(text, redactor.containsSecret, redactor.text) }),
+        attention: ({ id, title }) => outside('Наблюдение «' + title + '»', '#/inbox?item=' + id) });
     const steps = browserAgent;
     browser.agent.onResume((tab, run) => steps.resumed(tab, run));
     if (shutdown.exiting()) return;
@@ -654,27 +677,24 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     const localAgent = agent;
     const localEngine = engine;
     const transfer = settingsTransfer({ db, home, account: agent, redactor, external, runtime: {
-      active: () => replay && !shutdown.exiting() && !!mainWindow && !upkeep?.resetting(),
+      active: () => !shutdown.exiting() && !!mainWindow && !upkeep?.resetting(),
       environment: owner => ({
         declarations: external?.declarations(owner) ?? [],
         toolChoices: (role, name) => toolRules(db, manager.tools, role, name).choices,
         workflow: manager.activeWorkflow,
       }),
       exclusive: upkeep.exclusive,
-      async confirm(preview) {
-        if (!mainWindow || shutdown.exiting()) return false;
-        const access = preview.changes.filter(row => row.attention !== 'normal').sort((a, b) =>
-          Number(b.attention === 'perimeter') - Number(a.attention === 'perimeter') ||
-          Number(['Да', 'Разрешить'].includes(b.after)) - Number(['Да', 'Разрешить'].includes(a.after)));
-        const { response } = await dialog.showMessageBox(mainWindow, {
-          type: 'warning', message: 'Применить изменения из flow.export.toml?',
-          detail: 'Снимок ' + preview.digest.slice(0, 12) + ' · изменений ' + preview.changes.length +
-            ' · прав и периметра ' + access.length + '. Перед применением будет проверена резервная копия flow.db.' +
-            (access.length ? '\n\n' + access.slice(0, 8).map(row => row.label + ' · ' + row.before + ' → ' + row.after).join('\n') : '') +
-            (access.length > 8 ? '\nЕщё изменений доступа в сравнении · ' + (access.length - 8) : ''),
-          buttons: ['Отмена', 'Применить настройки'], defaultId: 0, cancelId: 0,
-        });
-        return response === 1 && !shutdown.exiting();
+      async confirm(preview, windows) {
+        for (const [index, text] of windows.entries()) {
+          if (!mainWindow || shutdown.exiting()) return false;
+          const last = index + 1 === windows.length;
+          const { response } = await dialog.showMessageBox(mainWindow, {
+            type: 'warning', message: 'Применить изменения из flow.export.toml?', detail: [pageMark(index, windows.length), text].filter(Boolean).join('\n\n'),
+            buttons: ['Отмена', last ? 'Применить настройки' : 'Дальше'], defaultId: 0, cancelId: 0,
+          });
+          if (response !== 1) return false;
+        }
+        return !shutdown.exiting();
       },
       async prepare(value, groups, commit) {
         function applyChanges() {
@@ -698,34 +718,45 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         if (groups.includes('codex')) projects?.resize();
         if (groups.includes('general')) system.apply(db.getSettings('general'));
         if (groups.includes('data')) logs.configure(db.getSettings('data'));
+        if (groups.includes('updates')) void updates?.configured(db.getSettings('updates'));
         for (const group of groups) if (group !== 'processes' && group !== 'connections' && group !== 'schedules' && group !== 'rules')
           publish('settings.changed', { group, patch: db.getSettings(group) });
       },
     } });
-    // S7-12: the last check of each connection, in memory only.
-    const checks = connectionChecks(name => db.companyConnections.get(name)?.revision);
-    const connections = companyConnections({ store: db.companyConnections, vault: companyVault,
-      changed: (before, after) => {
-        checks.forget(before?.name, after?.name);
-        polled.changed(before, after); observed.changed(before, after); processes?.configureSources();
-        ticketServers(); processes?.connectionChanged(before, after);
+    // S8-01: only an installed build looks for a new version, in a network session of its own.
+    updates = updateService({
+      version: app.getVersion(), build: APP_BUILD, folder: join(home, 'state/updates'),
+      network: app.isPackaged && !isolated ? updateNetwork(session.fromPartition('flow-updates', { cache: false })) : undefined,
+      settings() {
+        const { updateChannel, updateCheck, updateDownload } = db.getSettings('updates');
+        return { channel: updateChannel, check: updateCheck ?? true, download: updateDownload ?? true };
       },
-      leave: connection => connection.kind === 'telegram' ? telegram.leave(connection) : Promise.resolve({ remote: true }) });
-    const handlers = { ...createHandlers(db, () => tools?.clear()), ...connections.handlers, ...folders.handlers, ...branches.handlers, ...telegram.handlers, ...browser.handlers, ...browserAgent.handlers,
-      ...(!replay && { 'mcp.imports': importedServers(home, agent.owner, redactor.containsSecret) }),
-      'company.connections.check': (name: string) => checks.check(name, () => {
-        const connection = db.companyConnections.get(name)?.connection;
-        return connection?.kind === 'exchange' || connection?.kind === 'telegram' ? channels[connection.kind].check(connection) :
-          observabilityConnection.safeParse(connection).success ? observed.check(name) : polled.check(name);
-      }),
+      changed: status => publish('updates.changed', status), found: () => system.notify('update'),
+      log: (event, message, data) => logs.log(event === 'update.failed' ? 'warn' : 'info', event, message, data && { data }),
+      openPage: url => shell.openExternal(url),
+      async install(path, next) {
+        if (!mainWindow || shutdown.exiting()) throw new Error('Window closed');
+        const active = db.runs.overview().totals.running;
+        const { response } = await dialog.showMessageBox(mainWindow, {
+          type: 'info', message: 'Установить «Поток» ' + releaseName(next) + '?',
+          detail: 'Откроется окно с новой версией: перетащите «Поток» в «Программы», согласитесь на замену и запустите его снова. ' +
+            'Сейчас приложение закроется.' + (active ? ' Идёт прогонов: ' + active + '. Они прервутся.' : '') + ' Данные в папке «Потока» сохранятся.',
+          buttons: ['Позже', 'Закрыть и установить'], defaultId: 1, cancelId: 0,
+        });
+        if (response !== 1 || shutdown.exiting()) return;
+        if (await shell.openPath(path)) throw new Error('Не удалось открыть установщик.');
+        logs.log('info', 'update.install', 'Открыт установщик новой версии');
+        // The Finder does not replace an application that is running.
+        setTimeout(() => app.quit(), 1200);
+      },
+    });
+    updates.start();
+    const handlers = { ...createHandlers(db, () => tools?.clear()), ...folders.handlers, ...branches.handlers, ...localHistoryHandlers(folders), ...browser.handlers, ...browserAgent.handlers, ...programs.handlers,
       // S7-12: read only, in the live and the training build. Profiles exist in the training build only:
       // the live build shows the skills loaded in Codex and changes nothing of what Codex gets.
-      'extensions.usage': async ({ generation }: { generation: number }) => {
+      'extensions.usage': ({ generation }: { generation: number }) => {
         const user = agent?.owner(generation);
         if (!user) throw new Error('Extensions unavailable');
-        const registry = servers ?? imports;
-        // The subscriptions of «Связь» are read through their own handler, with its owner check.
-        const accounts = await (async () => manager.handlers['comms.accounts']?.({ generation }) ?? [])().catch(() => []);
         return extensionUsageOf({
           graphs: () => manager.graphs(),
           repositories: () => db.repos.list(),
@@ -733,14 +764,10 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
             .flatMap(({ row, details }) => [{ kind: row.kind, name: row.name, ready: row.status === 'builtin' || row.status === 'approved',
               skills: details?.kind === 'profile' ? details.skills : [], mcp: details?.kind === 'profile' ? details.mcp : [] }]) }),
           loadedSkills: () => loadedSkillNames(configReport().loaded),
-          servers: () => { try { return registry?.scan(user).items.map(item => item.server) ?? []; } catch { return []; } },
-          chat: replay ? [] : ['personal', 'mcp'],
-          serverless: replay ? [] : ['daily-mail'],
-          connections: () => db.companyConnections.list().map(view => view.connection.name),
-          comms: () => accounts,
-          checks: checks.results,
+          servers: () => { try { return servers?.scan(user).items ?? []; } catch { return []; } },
+          chat: replay ? [] : ['personal'],
         });
-      }, ...transfer.handlers, ...upkeep.handlers, ...teams?.handlers, ...profiles?.handlers, ...imports?.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
+      }, ...transfer.handlers, ...upkeep.handlers, ...teams?.handlers, ...profiles?.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...codexFiles, ...processes.handlers };
     // Monotonic timers stop while a laptop sleeps: check hourly and run once
     // per calendar day instead of after 24 hours of uptime.
     let upkeepDay = new Date().toDateString();
@@ -768,6 +795,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       });
     }
 
+    // Who is signed in decides whether a schedule or a waiting run may go on: the core asks itself, a window may be closed at once.
+    void agent.status();
     openWindow();
     app.on('activate', () => {
       if (!mainWindow) openWindow();

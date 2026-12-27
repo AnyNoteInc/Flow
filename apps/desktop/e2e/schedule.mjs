@@ -6,6 +6,7 @@ import test from 'node:test';
 import { launch } from './support/launch.mjs';
 import { choose } from './support/select.mjs';
 import { openTab } from './support/navigate.mjs';
+import { createSummary, more, saved, tile } from './support/workflow.mjs';
 
 test('a schedule appears only after approval, pauses across restarts and disappears on deactivation', { timeout: 165_000 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-schedule-'));
@@ -22,24 +23,32 @@ test('a schedule appears only after approval, pauses across restarts and disappe
   };
   try {
     await start();
-    await button('Создать сводку').click();
-    await button('Протестировать').waitFor();
     await openTab(page, 'Процессы', 'Расписание');
-    await button('Настроить расписание').click();
-    await page.getByLabel('Выражение cron').fill('0* 9 * * *');
-    await page.getByText(/Нет подходящих дат/).waitFor();
-    assert.equal(await button('Сохранить привязку').isDisabled(), true);
-    await page.getByLabel('Выражение cron').fill('0 9 * * 1-5');
-    await choose(page.getByLabel('Часовой пояс'), 'Europe/Moscow');
-    await page.locator('.trigger-next span').nth(2).waitFor();
-    assert.equal(await page.locator('.trigger-next span').count(), 3);
-    await button('Сохранить привязку').click();
-    await page.getByText(/billing-api · Версия 2/).waitFor();
+    await page.getByText(/Расписаний пока нет/).waitFor();
+    await link('Открыть процессы').click();
+    await createSummary(page);
+    await tile(page, 'Запуск').click();
+    const panel = page.getByRole('complementary', { name: 'Запуск' });
+    await choose(panel.getByLabel('Как запускать'), 'schedule');
+    await choose(panel.getByLabel('Как часто'), 'custom');
+    await panel.getByLabel('Выражение cron').fill('0* 9 * * *');
+    await panel.getByText(/Таких дат нет/).waitFor();
+    await panel.getByLabel('Выражение cron').fill('0 9 31 2 *');
+    await panel.getByText(/Таких дат нет/).waitFor();
+    // The core refuses a schedule that never comes, and the page says why it is not saved.
+    await page.getByText(/Черновик не сохранён\. Возможно, у расписания/).waitFor();
+    await choose(panel.getByLabel('Как часто'), 'weekdays');
+    await panel.getByLabel('Время').fill('08:30');
+    await panel.getByLabel('Время').fill('09:00');
+    await choose(panel.getByLabel('Часовой пояс'), 'Europe/Moscow');
+    await panel.locator('.step-result li').nth(2).waitFor();
+    assert.equal(await panel.locator('.step-result li').count(), 3);
+    await saved(page);
     assert.deepEqual(await plans(), []);
-    await button('Протестировать').click();
-    await button('На согласование').waitFor({ timeout: 80_000 });
-    await button('На согласование').click();
-    await page.getByText(/0 9 \* \* 1-5 · Europe\/Moscow/).waitFor();
+    await button('Проверить').click();
+    await button('Опубликовать').waitFor({ timeout: 80_000 });
+    await button('Опубликовать').click();
+    await page.locator('.publication').getByText(/По будням в 09:00 · Europe\/Moscow/).waitFor();
     assert.deepEqual(await plans(), []);
     await button('Опубликовать').click();
     await page.getByText(/Решение принято/).waitFor();
@@ -65,8 +74,9 @@ test('a schedule appears only after approval, pauses across restarts and disappe
     assert.equal((await plans())[0].enabled, false);
     await button('Возобновить').click();
     await button('Пауза').waitFor();
-    await link('Открыть схему · Версия 2').click();
-    await button('Запросить снятие').click();
+    await link('Изменить время').click();
+    await page.getByRole('complementary', { name: 'Запуск' }).getByLabel('Время').waitFor();
+    await more(page, 'Снять с публикации');
     await button('Снять с публикации').click();
     await page.getByText(/Решение принято/).waitFor();
     assert.deepEqual(await plans(), []);

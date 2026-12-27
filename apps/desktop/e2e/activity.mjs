@@ -42,7 +42,6 @@ test('opens a calendar decision, its run and exact session line, then restores o
     assert.equal(report.totals.mr, 1);
     assert.equal(report.totals.draft, 1);
     assert.equal(report.totals.tokens, null);
-    assert.equal(report.totals.sent, 0);
     assert.ok(report.totals.waitMs > 0);
     assert.ok([365, 366].includes(await page.locator('.activity-days button').count()));
     assert.equal(await page.locator('.weekly-grid button').count(), 168);

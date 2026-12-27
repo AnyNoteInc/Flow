@@ -1,5 +1,6 @@
 .inbox-aside, .decision-card, .sample-start, .pulse { display: grid; min-width: 0; gap: 16px; }
 .inbox-aside { gap: 20px; }
+.inbox.inbox-drafts { grid-template-columns: minmax(0, 1fr); }
 .inbox-queue > nav a { gap: 8px; }
 .inbox-queue > nav .flow-badge { color: var(--md-sys-color-on-primary); background: var(--primary); }
 .inbox-notice { padding: 14px 22px; background: var(--fill); font: var(--body-medium); color: var(--secondary); }
@@ -29,7 +30,10 @@
 .decision-report .flow-chip.attention { color: var(--md-sys-color-on-error-container); background: var(--md-sys-color-error-container); }
 .decision-report ul { margin: 10px 0; padding-inline-start: 20px; }
 .decision-report p, .decision-hint, .sample-start p, .verification { color: var(--secondary); }
-.decision-hint { font-size: 13px; }
+.decision-hint { font: var(--body-small); }
+.decision-list { max-height: 320px; overflow-y: auto; margin: 0; padding-inline-start: 28px; }
+.decision-list li { padding-block: 3px; }
+.decision-card footer small { margin-left: auto; color: var(--muted); font: var(--body-small); }
 .verification { flex-wrap: nowrap; font-size: 13px; }
 .verification svg { flex-shrink: 0; color: var(--primary); }
 .verification[data-mode=skipped] svg { color: var(--warning); }
@@ -139,7 +143,6 @@
 .publication-details summary { cursor: pointer; color: var(--primary); font: var(--label-large); padding-block: 6px; }
 .publication-details details p { white-space: pre-wrap; }
 .publication footer a { margin-left: auto; }
-.publication .workflow-report { box-shadow: none; border: 1px solid var(--border-light); }
 
 .command-graph { margin: 4px 0; white-space: pre-wrap; font: 400 13px/20px var(--font-code); }
 

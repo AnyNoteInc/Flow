@@ -6,7 +6,6 @@ import { readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { extractFile, listPackage } from '@electron/asar';
 import { FuseState, FuseV1Options, getCurrentFuseWire } from '@electron/fuses';
-import { parse } from 'yaml';
 import { nativeFiles } from './n8n.mjs';
 
 export function checkMacRuntime(entitlements, info, name, pilot = false) {
@@ -44,7 +43,7 @@ export async function verifyBundle(path, arch, qa, bundledN8n = false, pilot = f
     join(path, process.platform === 'win32' ? 'flow.exe' : 'flow');
   const resources = join(bundle, mac ? 'Contents/Resources' : 'resources');
   const files = listPackage(join(resources, 'app.asar'), {}).map(file => file.replaceAll('\\', '/').replace(/^\//, ''));
-  for (const file of ['index.cjs', 'preload.cjs', 'codex-host.cjs', 'mcp-gateway.cjs', 'company-connectors.cjs', 'company-channel.cjs', 'ui/index.html',
+  for (const file of ['index.cjs', 'preload.cjs', 'codex-host.cjs', 'mcp-gateway.cjs', 'ui/index.html',
     'migrations/flow/meta/_journal.json', 'migrations/runtime/meta/_journal.json']) {
     assert.ok(files.includes('dist/' + file), 'Missing bundled file ' + file);
   }
@@ -56,7 +55,7 @@ export async function verifyBundle(path, arch, qa, bundledN8n = false, pilot = f
   // The company rehearsal of the tests answers in place of Codex. It is never part of a package.
   assert.ok(!extractFile(join(resources, 'app.asar'), 'dist/index.cjs').includes('company-codex'), 'Test Codex in a package');
   assert.ok(!files.some(file => /(^|\/)(node_modules|\.env|auth\.json|\.flow-dev|\.git)(\/|$)|\.(db|log|jsonl)$/.test(file)));
-  const native = ['keyring.node', 'better_sqlite3.node', ...(mac ? ['tdl.node', 'libtdjson.dylib'] : [])].map(name => join(resources, 'native', name));
+  const native = ['keyring.node', 'better_sqlite3.node'].map(name => join(resources, 'native', name));
   if (!qa) native.push(join(resources, 'codex/bin', process.platform === 'win32' ? 'codex.exe' : 'codex'));
   if (bundledN8n) {
     const tree = join(resources, 'n8n'), component = JSON.parse(await readFile(join(tree, 'component.json'), 'utf8'));
@@ -92,27 +91,18 @@ async function hash(file, algorithm, format) {
   return digest.digest(format);
 }
 
-export async function checksums(folder, outputs, architectures, updates, pilot = false) {
+export async function checksums(folder, outputs, architectures, pilot = false) {
   const target = { darwin: 'mac', win32: 'win', linux: 'linux' }[process.platform];
-  const extensions = { mac: pilot ? ['dmg'] : ['dmg', 'zip'], win: ['exe'], linux: ['AppImage'] }[target];
-  const meta = { mac: 'latest-mac.yml', win: 'latest.yml', linux: 'latest-linux.yml' }[target];
-  const files = [...new Set(outputs.filter(item => /\.(zip|dmg|exe|AppImage|blockmap|yml)$/.test(item))
+  const extensions = { mac: ['dmg'], win: ['exe'], linux: ['AppImage'] }[target];
+  const files = [...new Set(outputs.filter(item => /\.(dmg|exe|AppImage|blockmap)$/.test(item))
     .map(item => basename(item)))].sort();
   for (const arch of architectures) for (const ext of extensions) {
     const suffix = target === 'linux' && arch === 'x64' ? 'x86_64' : arch;
     assert.ok(files.some(name => name.endsWith('-' + suffix + '.' + ext)), 'Missing ' + arch + '.' + ext);
   }
-  if (updates) {
-    const feed = parse(await readFile(join(folder, meta), 'utf8'));
-    if (!files.includes(meta)) files.push(meta);
-    for (const file of feed.files) {
-      assert.ok(files.includes(file.url), 'Missing update asset');
-      assert.equal(await hash(join(folder, file.url), 'sha512', 'base64'), file.sha512);
-    }
-    if (target === 'mac') for (const arch of architectures) {
-      assert.ok(feed.files.some(file => file.url.endsWith('-' + arch + '.zip')), 'Missing Mac update architecture');
-    }
-  }
+  // S8-01: the application finds its installer by this name.
+  if (target === 'mac') for (const arch of architectures) assert.ok(files.some(name =>
+    new RegExp('^Flow-\\d+\\.\\d+\\.\\d+-' + (pilot ? 'pilot' : 'mac') + '-' + arch + '\\.dmg$').test(name)), 'Unexpected installer name');
   const lines = [];
   for (const name of files) lines.push(await hash(join(folder, name), 'sha256', 'hex') + '  ' + name);
   await writeFile(join(folder, 'SHA256SUMS-' + target + '.txt'), lines.join('\n') + '\n');

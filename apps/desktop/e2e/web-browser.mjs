@@ -92,7 +92,7 @@ test('the built-in browser keeps pages away from Flow, refuses permissions, file
     page.setDefaultTimeout(10_000);
     await resize(app);
     const openPanel = async () => {
-      await page.getByRole('link', { name: 'Обзор', exact: true }).click();
+      await page.getByRole('link', { name: 'Чат', exact: true }).click();
       await page.getByRole('button', { name: 'Рабочая панель' }).click();
       const panel = page.getByRole('complementary', { name: 'Рабочая панель' });
       await panel.getByRole('tab', { name: 'Браузер' }).click();
@@ -254,7 +254,7 @@ test('pages of one origin cannot reach another origin on this computer, even one
     const page = await app.firstWindow();
     page.setDefaultTimeout(10_000);
     await resize(app);
-    await page.getByRole('link', { name: 'Обзор', exact: true }).click();
+    await page.getByRole('link', { name: 'Чат', exact: true }).click();
     await page.getByRole('button', { name: 'Рабочая панель' }).click();
     const panel = page.getByRole('complementary', { name: 'Рабочая панель' });
     await panel.getByRole('tab', { name: 'Браузер' }).click();
@@ -335,7 +335,7 @@ test('pages of one origin cannot reach another origin on this computer, even one
     }));
     assert.equal(await detached, 0);
     await page.waitForLoadState('load');
-    await page.getByRole('link', { name: 'Обзор', exact: true }).waitFor();
+    await page.getByRole('link', { name: 'Чат', exact: true }).waitFor();
     await delay(800);
     assert.deepEqual(await children(app), []);
     await page.getByRole('button', { name: 'Рабочая панель' }).click();

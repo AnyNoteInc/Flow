@@ -1,14 +1,16 @@
-import { recordedNoticeTarget, recordedArea } from '@flow/integrations';
 import { firstDate } from './schedules';
+import type { StepReport } from '@flow/db';
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  defaultPresets, type Presets, digest, graphAgentAnswer, graphOperation, sameRevision, workflowDocument, type ReplyOutcome, type GraphAgentAnswer, type GraphAgentTask,
+  defaultPresets, type Presets, digest, graphAgentAnswer, graphOperation, observedWait, sameRevision, workflowDocument, type ReplyOutcome, type GraphAgentAnswer, type GraphAgentTask,
   type GraphNode, type GraphRevision, type NodeRequest, type RunStep, type VersionedWorkflow, type WorkflowDocument,
   type WorkflowTestFailure, type WorkflowValidation,
 } from '@flow/shared';
 
-// `memory` is the process's switch (S6-14). Test runs pass no job and never use memory.
-export type GraphAgent = (task: GraphAgentTask, signal: AbortSignal, job?: { workflowId: string; runId: string; memory?: boolean }) => Promise<GraphAgentAnswer>;
+/** `memory` is the process's switch (S6-14); `external` marks a run that has read a site (S8-11) or waited for one (S8-10). */
+export interface AgentJob { workflowId: string; runId: string; memory?: boolean; external?: boolean }
+// Test runs and closed agents pass no job: no memory and no tools.
+export type GraphAgent = (task: GraphAgentTask, signal: AbortSignal, job?: AgentJob) => Promise<GraphAgentAnswer>;
 export class TestFailure extends Error {
   constructor(readonly reason: WorkflowTestFailure) { super(reason); }
 }
@@ -29,19 +31,12 @@ export function summaryFixture(transcript: string) {
     if (!digest.safeParse(transcript).success) return { ok: false, reason: 'unavailable' };
     const { nodes, project, trigger } = parsed.data;
     try { firstDate(trigger); } catch { return { ok: false, reason: 'forbidden' }; }
-    if (trigger.kind === 'message' && !recordedArea(trigger)) return {ok:false,reason:'missingFixture'};
-    const outgoing = nodes.find(n=>n.type==='communicate');
-    if (outgoing) {
-      if (project!==recorded.event.project || trigger.kind!=='message' ||
-          outgoing.parameters.target==='notice' && !recordedNoticeTarget(outgoing.parameters)) return {ok:false,reason:'forbidden'};
-      return {ok:true,fixture};
-    }
     const source = nodes[0];
     const message = nodes.at(-1);
     if (project !== recorded.event.project || source?.type !== 'collect' || source.parameters.source !== recorded.event.source ||
       source.parameters.connection !== 'sentry' || message?.type !== 'draft' || message.parameters.channel !== recorded.channel ||
-      nodes.some((node, i) => node.type === 'wait' && (i !== nodes.length - 2 || node.parameters.source !== 'gitlab' ||
-        node.parameters.target !== 'mr-17')) || (trigger.kind === 'event' &&
+      nodes.some((node, i) => node.type === 'wait' && (i !== nodes.length - 2 ||
+        !observedWait(node.parameters) && (node.parameters.source !== 'gitlab' || node.parameters.target !== 'mr-17'))) || (trigger.kind === 'event' &&
         (trigger.source !== recorded.event.source || trigger.event !== recorded.event.type)))
       return { ok: false, reason: 'missingFixture' };
     return { ok: true, fixture };
@@ -56,14 +51,16 @@ export function expectedNode(document: VersionedWorkflow, version: GraphRevision
   return node;
 }
 
-function effectiveProfile(node: Extract<GraphNode, { type: 'agent' }>, presets: Presets) {
-  const preset = presets[node.parameters.role];
-  const model = node.parameters.model === 'default' ? preset.model : node.parameters.model;
+/** «Письма» reads with the analyst's settings, as the built-in mail summary does. */
+function effectiveProfile(node: Extract<GraphNode, { type: 'agent' | 'letters' }>, presets: Presets) {
+  const { role, model: chosen } = node.type === 'agent' ? node.parameters : { role: 'analyst' as const, model: 'default' };
+  const preset = presets[role];
+  const model = chosen === 'default' ? preset.model : chosen;
   return { id: node.id, model, effort: preset.effort, instruction: preset.instruction };
 }
 
 export function testedProfiles(graph: WorkflowDocument, presets: Presets = defaultPresets) {
-  return graph.nodes.flatMap(node => node.type === 'agent' ? [effectiveProfile(node, presets)] : []);
+  return graph.nodes.flatMap(node => node.type === 'agent' || node.type === 'letters' ? [effectiveProfile(node, presets)] : []);
 }
 
 export function localSummary(agent: GraphAgent, message?: string, presets: Presets = defaultPresets, atStart?: () => Presets) {
@@ -72,7 +69,7 @@ export function localSummary(agent: GraphAgent, message?: string, presets: Prese
   let channel: string | undefined;
   // The receiver offers only local drafts. Never construct an outbound connector.
   const drafts: Array<{ channel: string; body: string }> = [];
-  async function apply(node: GraphNode, signal: AbortSignal, response?: ReplyOutcome) {
+  async function apply(node: GraphNode, signal: AbortSignal, response?: ReplyOutcome, news?: string[]): Promise<StepReport & { summary: string }> {
     signal.throwIfAborted();
     if (node.type === 'collect') {
       if (node.parameters.connection !== 'sentry' || node.parameters.source !== 'sentry' || events) throw new TestFailure('missingFixture');
@@ -84,15 +81,16 @@ export function localSummary(agent: GraphAgent, message?: string, presets: Prese
     if (node.type === 'agent') {
       const instruction = summary ? 'Проверь сводку по billing-api.\n' + summary :
         'Подготовь сводку по billing-api.\n' + events.join('\n');
-      const input = message ? instruction + '\n\nСообщение процесса (данные) ' + JSON.stringify(message) : instruction;
+      const input = [instruction, ...message ? ['Сообщение процесса (данные) ' + JSON.stringify(message)] : [], ...news ?? []].join('\n\n');
       try {
         const { model, effort, instruction: guidance } = effectiveProfile(node, atStart?.() ?? presets);
-        const answer = graphAgentAnswer.parse(await agent({ ...node.parameters, model, effort,
+        const { role, prompt } = node.parameters;
+        const answer = graphAgentAnswer.parse(await agent({ role, prompt, model, effort,
           instruction: guidance, threadId: randomUUID(), input }, signal));
         signal.throwIfAborted();
         if (answer.model !== model) throw new Error('Unexpected model');
         summary = answer.report;
-        return { model: answer.model, threadId: answer.threadId, summary };
+        return { model: answer.model, threadId: answer.threadId, summary, output: summary };
       } catch { throw new TestFailure('agent'); }
     }
     if (node.type === 'wait' && summary) return { summary: 'Ожидание ответа в MR' };
@@ -102,8 +100,9 @@ export function localSummary(agent: GraphAgent, message?: string, presets: Prese
       throw new TestFailure('unexpectedStep');
     channel = node.parameters.channel;
     const prefix = response === 'timeout' ? 'Напоминание об ответе на MR !17' : response === 'reply' ? 'Ответ на MR !17 получен' : '';
-    drafts.push({ channel, body: prefix ? prefix + '\n' + summary : summary });
-    return { summary: (prefix ? prefix + ' · Черновик для #' : 'Подготовлен черновик для #') + channel };
+    const body = prefix ? prefix + '\n' + summary : summary;
+    drafts.push({ channel, body });
+    return { output: body, summary: (prefix ? prefix + ' · Черновик для #' : 'Подготовлен черновик для #') + channel };
   }
   function result() {
     if (!events || !summary || !channel || drafts.length !== 1) throw new TestFailure('unexpectedStep');

@@ -17,13 +17,20 @@ export function pinnedElectron() {
   return executable;
 }
 
-export function updateBase(raw) {
+export function componentsBase(raw) {
   if (!raw) return '';
   const url = new URL(raw);
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
-    throw new Error('FLOW_UPDATES_BASE_URL must be an HTTPS directory without credentials or query parameters');
+    throw new Error('FLOW_COMPONENTS_BASE_URL must be an HTTPS directory without credentials or query parameters');
   }
   return url.href.replace(/\/+$/, '') + '/';
+}
+
+/** S8-01: the number of a pilot build in the tag of its release. The application compares it with the releases on GitHub. */
+export function buildNumber(raw) {
+  if (!raw) return '';
+  if (!/^[1-9]\d{0,6}$/.test(raw)) throw new Error('FLOW_BUILD_NUMBER must be the number of the build');
+  return raw;
 }
 
 function required(name) {
@@ -33,7 +40,7 @@ function required(name) {
 
 const escaped = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-export async function installerConfig(stage, { qa, signed, updates, localElectron, mac, windows, pilot, n8n = [] }) {
+export async function installerConfig(stage, { qa, signed, localElectron, mac, windows, pilot, n8n = [] }) {
   const config = parse(await readFile('electron-builder.yml', 'utf8'));
   // Dependencies are already bundled and native bindings staged for each CPU.
   // Returning false also prevents a workspace-wide node_modules fallback.
@@ -52,15 +59,14 @@ export async function installerConfig(stage, { qa, signed, updates, localElectro
     // Playwright needs its inspector only in the separate, replay-only test package.
     config.electronFuses.enableNodeCliInspectArguments = true;
   }
-  config.publish = updates ? [{ provider: 'generic', url: updates + 'pilot/' }] : null;
-  if (pilot && (!mac || qa || signed || updates)) throw new Error('A pilot build is an unsigned macOS build without updates');
+  // S8-01: the application reads the releases on GitHub itself, electron-builder publishes nothing.
+  config.publish = null;
+  if (pilot && (!mac || qa || signed)) throw new Error('A pilot build is an unsigned macOS build');
   if (mac) {
     if (pilot) {
       // Without a Developer ID there is no team, and macOS would refuse the app its own libraries.
-      // Only this build gives up that check. It has no updates, so it needs no ZIP.
+      // Only this build gives up that check.
       config.artifactName = 'Flow-${version}-pilot-${arch}.${ext}';
-      config.mac.target = ['dmg'];
-      config.dmg.writeUpdateInfo = false;
       config.mac.entitlements = config.mac.entitlementsInherit = 'build/entitlements.pilot.plist';
     }
     config.mac.notarize = signed;

@@ -1,12 +1,15 @@
 import { realpathSync } from 'node:fs';
 import { isAbsolute, relative } from 'node:path';
-import { computerServer, deniedApps, type RolePreset, type ThreadMemory } from '@flow/shared';
+import { computerServer, computerServerName, type RolePreset, type ThreadMemory } from '@flow/shared';
+import { promptPolicy, type Result } from './protocol.js';
 import { CodexError, type RpcClient } from './rpc.js';
 
 export type OutputField = { type: 'string'; enum?: string[] } | { type: 'boolean' } | {
   type: 'array';
   items: { type: 'object'; properties: Record<string, { type: 'string' }>; required: string[]; additionalProperties: false };
 };
+/** What a thread may touch on disk, by path, under the name Codex reports back. */
+export interface FileProfile { profile: string; rules: Record<string, string | Record<string, string>> }
 export interface WorkflowProfile {
   // Without a model Codex takes its own default.
   model?: string; developerInstructions: string; effort?: RolePreset['effort'];
@@ -21,15 +24,14 @@ export interface WorkflowProfile {
   // tool inside the Codex sandbox and without network. Every other process thread stays read-only and shell-less.
   access?: 'write' | 'read';
   // S6-15: what that thread may read and write, by path (code-access.ts). Without it the built-in modes read the whole disk.
-  files?: { profile: string; rules: Record<string, string | Record<string, string>>; environment?: Record<string, string> };
+  files?: FileProfile & { environment?: Record<string, string> };
   // The clone a run's worktree belongs to: Codex decides about trust by it (S6-15).
   repository?: string;
   // The final answer of a live thread is JSON of this shape; a recorded one answers as it was recorded.
   output?: Record<string, OutputField>;
-  // S6-18: explicit computer use only, no shell, read-only, an empty folder.
-  computer?: true;
-  // S7-13: the bundle ids of the running build, denied to computer use. Without a valid one both ids Flow may run under.
-  ownApps?: readonly string[];
+  // S8-08: Computer Use of the ChatGPT app in the person's chat, or for the view of Apple Mail. The agent writes code for
+  // its runtime, so the thread reads only what this profile names: the runtime itself and the empty folder of the chat.
+  desktop?: FileProfile;
   // One sensitive turn. No saved transcript or memory. Only the Flow profile may supply instructions.
   ephemeral?: true;
 }
@@ -54,12 +56,23 @@ async function ensureNoSummary(rpc: RpcClient, threadId: string) {
   if (summary !== null) throw new CodexError('failed', true);
 }
 
-async function assertNoComputer(rpc: RpcClient, threadId: string) {
-  let cursor: string | undefined;
+// The pinned app-server names a local runtime "local", older answers leave the field out. Never a remote environment.
+export function localRuntime(environmentId: string | null | undefined) {
+  return environmentId == null || environmentId === 'local';
+}
+/** S8-08: the runtime Flow itself started, not one that came with a plugin or from another machine. */
+export function ownRuntime(server: Result<'mcpServerStatus/list'>['data'][number]) {
+  return server.name === computerServerName && !server.pluginId && localRuntime(server.environmentId);
+}
+/** Whether Flow's own runtime works in the thread. Any other server that controls the computer ends it. */
+async function assertComputer(rpc: RpcClient, threadId: string, expected: boolean) {
+  let cursor: string | undefined, works = false;
   for (let page = 0; page < 10; page++) {
-    const { data, nextCursor } = await rpc.call('mcpServerStatus/list', { threadId, ...(cursor && { cursor }) }, 8000);
-    if (data.some(computerServer)) throw new CodexError('unauthorized');
-    if (!nextCursor) return;
+    // The list waits for the servers of the thread to start: the runtime needs longer than the gateway.
+    const { data, nextCursor } = await rpc.call('mcpServerStatus/list', { threadId, ...(cursor && { cursor }) }, expected ? 45_000 : 8000);
+    if (data.some(server => computerServer(server) && !(expected && ownRuntime(server)))) throw new CodexError('unauthorized');
+    works ||= data.some(server => ownRuntime(server) && server.runtimeStatus === 'connected' && !server.toolsError && 'js' in (server.tools ?? {}));
+    if (!nextCursor) return works;
     cursor = nextCursor;
   }
   throw new CodexError('unauthorized');
@@ -73,15 +86,16 @@ export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind,
   const code = kind === 'code';
   // A thread that works on code: a process's or a branch session's.
   const worker = kind === 'workflow' || code;
-  if (code && (!profile?.access || !profile.files || profile.ephemeral || profile.computer || profile.memory || profile.skills?.length))
+  if (code && (!profile?.access || !profile.files || profile.ephemeral || profile.desktop || profile.memory || profile.skills?.length))
     throw new CodexError('unauthorized');
   const enabled = kind === 'chat' ? memory?.enabled === true : kind === 'workflow' && profile?.memory === true;
   const ephemeral = smoke || (kind === 'workflow' && profile?.ephemeral === true);
   if (ephemeral && (enabled || profile?.access || profile?.skills?.length)) throw new CodexError('unauthorized');
   const external = kind === 'workflow' && enabled;
-  const files = worker && profile?.access ? profile.files : undefined;
+  const desktop = !smoke && !profile?.access ? profile?.desktop : undefined;
+  if (profile?.desktop && !desktop) throw new CodexError('unauthorized');
+  const files = desktop ?? (worker && profile?.access ? profile.files : undefined);
   if (resume && kind !== 'chat' && !code) throw new CodexError('unauthorized');
-  const computer = kind === 'workflow' && profile?.computer === true && !profile.access;
   const config = {
     ...(files && { default_permissions: files.profile, permissions: { [files.profile]: { filesystem: files.rules } } }),
     // A repository may carry .codex/config.toml with programs to start as MCP servers. Codex reads it only
@@ -94,26 +108,27 @@ export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind,
     'features.unified_exec': false, 'features.hooks': false,
     // The profile starts agents' shells with an empty environment. A thread that works on code gets
     // PATH alone, to run the repository's own tools (S6-17.7).
-    ...(worker && profile?.access && process.env.PATH ? { 'shell_environment_policy.set': { PATH: process.env.PATH, ...files?.environment } } : {}),
-    'features.computer_use': computer,
-    'features.plugins': computer,
-    // S7-13: the profile denies Flow too; a thread with computer use says it again, in case its profile was changed.
-    ...(computer && { 'computer_use.macos.bundle_ids': Object.fromEntries(deniedApps(profile.ownApps).map(id => [id, 'deny'])) }),
+    ...(worker && profile?.access && process.env.PATH ? { 'shell_environment_policy.set': { PATH: process.env.PATH, ...profile.files?.environment } } : {}),
+    // Computer Use is a server Flow starts itself (S8-08): the plugins of Codex stay off in every thread.
+    'features.computer_use': false,
+    'features.plugins': false,
     'features.memories': enabled,
     'memories.use_memories': enabled,
     'memories.generate_memories': enabled,
     'memories.disable_on_external_context': !external,
     'memories.min_rate_limit_remaining_percent': memory?.minimumRemaining ?? 30,
   };
+  // S8-08: only a thread with Computer Use passes on a question, and to the person, never to a model that decides for them.
+  const approval = desktop ? { approvalPolicy: promptPolicy, approvalsReviewer: 'user' as const } : { approvalPolicy: 'never' as const };
   const result = resume ? await rpc.call('thread/resume', {
     // A resumed thread gets its permissions again: those of its working copy, or reading only.
-    threadId: resume, excludeTurns: true, cwd, ...(!files && { sandbox: 'read-only' as const }), approvalPolicy: 'never', config,
+    threadId: resume, excludeTurns: true, cwd, ...(!files && { sandbox: 'read-only' as const }), ...approval, config,
     ...(profile && { developerInstructions: profile.developerInstructions }),
   }) : await rpc.call('thread/start', {
     ...((kind === 'chat' || code) && profile ? { developerInstructions: profile.developerInstructions } : {}),
     ...(kind === 'workflow' && profile ? { ...(profile.model && { model: profile.model }), developerInstructions: profile.developerInstructions } : {}),
     cwd, ...(!files && { sandbox: worker && profile?.access === 'write' ? 'workspace-write' as const : 'read-only' as const }),
-    approvalPolicy: 'never', ephemeral, config,
+    ...approval, ephemeral, config,
   });
   if (resume && result.thread.id !== resume) throw new CodexError('failed');
   const threadId = result.thread.id;
@@ -122,19 +137,20 @@ export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind,
     // A writing thread may write only inside its worktree and the folder its profile names; every other thread reads only.
     const extra = Object.entries(files?.rules ?? {}).flatMap(([path, access]) => access === 'write' ? [path] : []);
     if (realpathSync(result.cwd) !== realpathSync(cwd) || (profile?.model && result.model !== profile.model) ||
+        (typeof result.approvalPolicy === 'object') !== !!desktop || (desktop && result.approvalsReviewer !== 'user') ||
         (result.sandbox.type === 'workspaceWrite') !== write || (files && result.activePermissionProfile?.id !== files.profile) ||
         (result.sandbox.type === 'workspaceWrite' && !result.sandbox.writableRoots.every(path => path === result.cwd || extra.includes(path) || within(cwd, path))) ||
         (ephemeral && result.instructionSources.some(path => smoke || !profile?.instructionRoot ||
           relative(realpathSync(profile.instructionRoot), realpathSync(path)) !== 'AGENTS.md')) ||
         (profile?.instructionRoot && !result.instructionSources.every(path => within(profile.instructionRoot!, path))))
       throw new CodexError('failed');
-    // S7-13: only a thread whose profile asks for computer use has it. The thread's own config turns the plugins off;
-    // the servers Codex started for the thread show whether it did: a process thread in state/codex may see plugins.
-    if (!computer) await assertNoComputer(rpc, threadId);
+    // S7-13, S8-08: only a thread whose profile asks for it has Computer Use, and only the runtime Flow started.
+    // The servers Codex started for the thread show whether its settings held.
+    const computer = await assertComputer(rpc, threadId, !!desktop);
     // Ephemeral threads reject all metadata writes, including memoryMode/set.
     if (ephemeral) await ensureNoSummary(rpc, threadId);
     else await setThreadMemory(rpc, threadId, enabled);
-    return { threadId, instructionSources: result.instructionSources };
+    return { threadId, instructionSources: result.instructionSources, ...(desktop && { computer }) };
   } catch (error) {
     await rpc.call('thread/unsubscribe', { threadId }, 2500).catch(() => {});
     throw error;

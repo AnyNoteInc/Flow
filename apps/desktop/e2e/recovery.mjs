@@ -37,12 +37,8 @@ test('UI prefers fresh notifications, scopes errors to the matching request and 
       const replace = (name, handler) => { ipcMain.removeHandler(name); ipcMain.handle(name, handler); };
       const delayed = () => new Promise(resolve => { globalThis.finishReply = resolve; });
       const ok = value => ({ ok: true, value });
-      let first = true;
-      replace('computerUse.status', () => {
-        if (!first) return delayed();
-        first = false;
-        return ok(computer);
-      });
+      replace('computerUse.status', () => ok(computer));
+      replace('computerUse.check', delayed);
       replace('chat.state', () => ({ ok: false }));
       replace('chat.cancel', () => ({ ok: false }));
       replace('settings.set', delayed);
@@ -52,20 +48,22 @@ test('UI prefers fresh notifications, scopes errors to the matching request and 
       globalThis.switchFailure = () => { failList = false; };
     }, { computer: state.computer, run });
 
-    await openTab(page, 'Расширения', 'Подключения');
-    const refresh = page.getByRole('button', { name: 'Обновить статус' });
-    await page.locator('.connection-notice').waitFor();
+    await openTab(page, 'Расширения', 'Codex');
+    // An answer that comes after a newer state does not replace it.
+    const connection = page.locator('.computer-card .account-status');
+    const check = page.getByRole('button', { name: 'Проверить', exact: true });
+    await connection.waitFor();
     for (const reply of [{ ok: false }, { ok: true, value: state.computer }]) {
-      await refresh.click();
+      await check.click();
       await page.getByRole('button', { name: 'Проверяем…' }).waitFor();
-      await notify('computerUse.changed', { ...state.computer, reason: 'ready', mcpReady: true, pluginInstalled: true, pluginEnabled: true });
-      await page.locator('.connection-notice[data-ready=true]').waitFor();
+      await notify('computerUse.changed', { ...state.computer, reason: 'ready' });
+      await page.locator('.computer-card [data-connected=true]').waitFor();
       await desktop.evaluate((_electron, value) => globalThis.finishReply(value), reply);
-      await refresh.waitFor();
-      assert.equal(await page.locator('.connection-notice').getAttribute('data-ready'), 'true');
+      await check.waitFor();
+      assert.equal(await connection.getAttribute('data-connected'), 'true');
       assert.equal(await page.locator('.computer-card [role=alert]').count(), 0);
     }
-    await go('Обзор');
+    await go('Чат');
     await page.getByText(/Не удалось открыть чат/).waitFor();
     await notify('chat.changed', { ...state.chat, busy: true });
     await page.getByRole('button', { name: 'Остановить' }).click();
@@ -103,7 +101,7 @@ test('UI prefers fresh notifications, scopes errors to the matching request and 
     await page.getByText('Сохраняем…').waitFor();
     await page.getByRole('button', { name: 'Данные и журналы' }).click();
     await desktop.evaluate(() => globalThis.finishReply({ ok: false }));
-    await page.getByText('Изменения сохраняются автоматически').waitFor();
+    await page.locator('.preferences-form footer[data-state=idle]').waitFor({ state: 'attached' });
     assert.equal(await page.locator('[data-state=failed]').count(), 0);
 
     await page.evaluate(id => { location.hash = '#/processes?run=' + id; }, run.id);

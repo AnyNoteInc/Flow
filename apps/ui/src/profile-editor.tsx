@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Chip, Field, Option, Select } from '@flow/design-system'
 import type { ProfileAction, ProfileCard, ProfileInfo, ProfileRow, RequestResult } from '@flow/shared'
-import { useOwnerGeneration } from './owner'
-import { originNames, useProjectFilter } from './team-settings'
 import './profile-editor.css'
 
 export const profileLabels = {
@@ -13,6 +11,7 @@ type Kind = ProfileRow['kind']
 const labels = profileLabels
 export const profileTypes = { profile: 'Профиль', skill: 'Скилл' }
 const types = profileTypes
+export const originNames = { 'built-in': 'Встроенный', user: 'Ваш файл', team: 'Набор команды', repo: 'Проект' }
 export const identity = (row: Pick<ProfileRow, 'name' | 'kind'>) => row.kind + '/' + row.name
 const ref = ({ digest, revision, path }: ProfileRow) => ({ digest, revision, path })
 type Edit = { kind: Kind; name: string; markdown: string; previous?: ProfileRow }
@@ -162,31 +161,30 @@ export function ProfileBody({ browser, project, rights, only }: { browser: Profi
   </>
 }
 
-function Browser({ generation, project }: { generation: number; project?: string }) {
-  const [active, choose] = useState<string>()
-  const browser = useProfileBrowser(generation, project, active, choose)
-  const { list, row, draft, busy, create, pick } = browser
-  return <section className="repository-list profile-editor" aria-label="Профили и скиллы">
-    <div className="preference-actions">
-      <Select aria-label="Профиль или скилл" disabled={busy || !!draft} value={row ? identity(row) : ''}
-        onChange={pick}>
-        {list?.rows.map(entry => <Option value={identity(entry)} key={entry.path}>
-          {types[entry.kind]} · {entry.name} · {labels[entry.status]}
-        </Option>)}
-      </Select>
-      {!project && !draft && <><Button disabled={busy} onClick={() => create('profile')}>Новый профиль</Button>
-        <Button disabled={busy} onClick={() => create('skill')}>Новый скилл</Button></>}
-    </div>
-    <ProfileBody browser={browser} project={project} />
-  </section>
-}
-
-function Workspace({ generation }: { generation: number }) {
-  const { project, control } = useProjectFilter(generation)
-  return <>{control}<Browser generation={generation} project={project} key={project} /></>
-}
-
-export function ProfileEditor() {
-  const generation = useOwnerGeneration()
-  return generation !== undefined ? <Workspace key={generation} generation={generation} /> : null
+/** The profiles and skills of one repository, where the training profile has checked copies of it. */
+export function useProjectFilter(generation: number | undefined) {
+  const [projects, update] = useState<string[]>([])
+  const [project, set] = useState('')
+  useEffect(() => {
+    const api = window.flow
+    if (!api || generation === undefined) return
+    let serial = 0
+    const load = () => {
+      const request = ++serial
+      void api.repos.list({ generation }).then(data => {
+        if (request === serial) update(data.projects.filter(row => row.availability === 'available').map(row => row.item.id))
+      }, () => { if (request === serial) update([]) })
+    }
+    const stop = api.on('settings.accessChanged', load)
+    load()
+    return () => { serial++; stop() }
+  }, [generation])
+  const selected = projects.includes(project) ? project : undefined
+  return { project: selected, control: projects.length > 0 && <label className="preference-row">
+    <span>Контекст проекта<small>Для проекта нужна проверенная рабочая копия.</small></span>
+    <Select aria-label="Контекст проекта" value={selected ?? ''} onChange={next => set(next)}>
+      <Option value="">Общие настройки</Option>
+      {projects.map(item => <Option key={item} value={item}>{item}</Option>)}
+    </Select>
+  </label> }
 }

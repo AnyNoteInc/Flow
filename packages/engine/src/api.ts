@@ -80,7 +80,6 @@ export class N8nApi {
   readonly #sendLocal: typeof loopback;
   #apiKey?: string;
   #testSession?: HeaderMap;
-  #editorSession?: HeaderMap;
   #testKey?: string;
   #next = 0;
   #browserId = secret();
@@ -94,9 +93,9 @@ export class N8nApi {
     this.#signal = signal;
   }
 
-  async #send(method: Method, path: string, headers: HeaderMap, data?: unknown, timeout = 10_000, maxBytes?: number) {
+  async #send(method: Method, path: string, headers: HeaderMap, data?: unknown, timeout = 10_000) {
     const response = await this.#sendLocal(this.#origin + path, {
-      method, redirect: 'error', maxBytes,
+      method, redirect: 'error',
       headers: { 'content-type': 'application/json', ...headers, 'x-flow-engine': this.#gate },
       signal: AbortSignal.any([this.#signal, AbortSignal.timeout(timeout)]),
       body: data === undefined ? undefined : JSON.stringify(data),
@@ -112,7 +111,8 @@ export class N8nApi {
     } catch { return false; }
   }
 
-  async connect(vault: EngineVault, owner: Awaited<ReturnType<typeof identity>>, purpose?: 'test' | 'editor') {
+  /** `test`: a lab, which keeps the session for the tools of the check. */
+  async connect(vault: EngineVault, owner: Awaited<ReturnType<typeof identity>>, test = false) {
     if (!await this.healthy()) throw new Error('Unexpected n8n listener');
     if (owner.apiKey) {
       this.#apiKey = owner.apiKey;
@@ -130,8 +130,7 @@ export class N8nApi {
     await login.body?.cancel();
     if (!login.ok || !cookie) throw new EngineResponseError(login.status);
     const session = { ...headers, cookie };
-    if (purpose === 'test') this.#testSession = session;
-    if (purpose === 'editor') this.#editorSession = session;
+    if (test) this.#testSession = session;
     const response = await this.#send('POST', '/rest/api-keys', session,
       { label: 'flow-' + secret().slice(0, 10), scopes, expiresAt: null });
     const parsed = apiKeyResponse.safeParse(await decode(response));
@@ -141,33 +140,19 @@ export class N8nApi {
     workflowList.parse(await this.request('GET', 'workflows?limit=1'));
   }
 
-  async editorAsset(path: string) {
-    if (!this.#editorSession || !(path === '/' || path === '/favicon.ico' ||
-        /^\/(?:assets|static)\/[\w-][\w.-]{0,160}\.(?:js|css|svg|png|woff2?|ttf)$/.test(path))) throw new Error('Forbidden asset');
-    const response = await this.#send('GET', path, {}, undefined, 10_000, 8_388_608);
-    if (!response.ok) throw new Error('Unavailable asset');
-    return new Uint8Array(await response.arrayBuffer());
-  }
-
-  async editorInfo(path: string) {
-    if (!this.#editorSession || !/^\/rest\/(?:settings|workflows\/[\w-]{1,128})$/.test(path))
-      throw new Error('Forbidden resource');
-    return (await decode(await this.#send('GET', path, this.#editorSession)));
-  }
-
   async allowTestWorkflow(workflowId: string) {
     if (!this.#testSession || !/^[\w-]{1,128}$/.test(workflowId)) throw new Error('Not a test workflow');
     await decode(await this.#send('PATCH', '/rest/mcp/workflows/toggle-access', this.#testSession,
       { workflowIds: [workflowId], availableInMCP: true }));
   }
 
-  async #rpc(method: string, params: unknown) {
+  async #rpc(method: string, params: unknown, wait = 35_000) {
     const id = ++this.#next;
     if (!this.#testKey) throw new Error('Missing local MCP connection');
     const response = await this.#send('POST', '/mcp-server/http', {
       accept: 'application/json, text/event-stream', authorization: 'Bearer ' + this.#testKey,
       'mcp-protocol-version': '2025-06-18',
-    }, { jsonrpc: '2.0', id, method, params }, 35_000);
+    }, { jsonrpc: '2.0', id, method, params }, wait);
     const body = await readBody(response);
     const message = body.startsWith('{') ? JSON.parse(body) :
       body.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => JSON.parse(line.slice(5))).find(item => item.id === id);
@@ -176,7 +161,7 @@ export class N8nApi {
   }
 
   async testTool(name: 'test_workflow' | 'search_nodes' | 'get_node_types' | 'validate_node_config' | 'get_workflow_versions_diff',
-    args: Record<string, unknown>): Promise<unknown> {
+    args: Record<string, unknown>, wait?: number): Promise<unknown> {
     if (!this.#testSession) throw new Error('Test tools disabled');
     if (!this.#testKey) {
       const response = await this.#send('GET', '/rest/mcp/api-key', this.#testSession);
@@ -186,7 +171,7 @@ export class N8nApi {
       });
       if (!setup.capabilities?.tools) throw new Error('Unsupported MCP');
     }
-    const result = await this.#rpc('tools/call', { name, arguments: args });
+    const result = await this.#rpc('tools/call', { name, arguments: args }, wait);
     if (result.isError || !result.structuredContent) throw new Error('Local tool failed');
     return result.structuredContent;
   }

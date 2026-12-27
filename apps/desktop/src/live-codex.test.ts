@@ -12,15 +12,15 @@ import { createRedactor, createSessionLogger } from '@flow/logging';
 import { defaultPresets, type GraphNode, type RoutedEvent } from '@flow/shared';
 import { createHost } from '../../codex-host/dist/host.js';
 import { startAgent } from './agent';
-import { companySummary } from './company-summary';
+import { graphSteps } from './graph-steps';
 
 // S6-17.3e2: the core's agent and the real codex-host outside the test profile, down to the JSON-RPC
 // messages. Only the app-server is replaced, by one as strict as the pinned Codex 0.179.0: it takes any
 // model name when a thread starts, fails the turn on an unknown one, and answers in prose unless
 // the turn carries an output schema.
 const fork = vi.hoisted(() => vi.fn());
-vi.mock('electron', () => ({ utilityProcess: { fork }, app: { isPackaged: true }, shell: {}, dialog: {} }));
-vi.mock('./computer', () => ({ monitorComputer: () => ({ handlers: {}, installing: () => false, close: vi.fn() }) }));
+vi.mock('electron', () => ({ utilityProcess: { fork }, app: { isPackaged: true, on: vi.fn(), off: vi.fn() }, shell: {}, dialog: {} }));
+vi.mock('./computer', () => ({ computerStatus: () => ({ handlers: {}, usable: async () => undefined, status: vi.fn(async () => ({})), close: vi.fn(), accountChanged: vi.fn() }) }));
 
 type Rpc = { id?: number; method: string; params?: Record<string, unknown> };
 const reasoning = { supportedReasoningEfforts: ['low', 'medium', 'high'].map(reasoningEffort => ({ reasoningEffort, description: '' })), defaultReasoningEffort: 'medium' };
@@ -110,22 +110,18 @@ afterEach(async () => {
 });
 
 const link = 'https://sentry.corp.test/organizations/acme/issues/7/';
-const error = (id: number): RoutedEvent => normalizeIssue({ id: String(id), shortId: 'CHECKOUT-' + id, project: { slug: 'checkout' }, level: 'error',
-  status: 'unresolved', title: 'TypeError: total is undefined', firstSeen: '2026-12-20T09:00:00Z', lastSeen: '2026-12-20T09:00:00Z' },
-link.replace('/7/', '/' + id + '/'));
+const event: RoutedEvent = { ...normalizeIssue({ id: '7', shortId: 'CHECKOUT-7', project: { slug: 'checkout' }, level: 'error',
+  status: 'unresolved', title: 'TypeError: total is undefined', firstSeen: '2026-12-20T09:00:00Z', lastSeen: '2026-12-20T09:00:00Z' }), title: 'Разбери ' + link };
 const analyst = (model = 'default') => ({ id: 'analyst', name: 'Аналитик', type: 'agent', position: [0, 0],
   parameters: { role: 'analyst', model, prompt: 'Сгруппируй ошибки за сутки.' } }) as Extract<GraphNode, { type: 'agent' }>;
 function summary(presets = defaultPresets) {
-  return companySummary({ agent: agent.graphAgent, run: { event: error(7) }, presets,
-    recent: () => Array.from({ length: 50 }, (_, index) => error(index + 10)),
-    connection: () => ({ kind: 'sentry' }) as never });
+  return graphSteps({ agent: agent.graphAgent, run: { event }, presets });
 }
 const started = () => sent.find(item => item.method === 'thread/start' && item.params?.developerInstructions)!.params!;
 
-it('runs an analyst step on a day of company errors in the model Codex chose itself', async () => {
+it('runs an analyst step on the event of the run in the model Codex chose itself', async () => {
   says = 'Пять ошибок в расчёте суммы. Подробности: ' + link + '\nСледующий шаг — проверить скидки.';
   const run = summary(), signal = new AbortController().signal;
-  await run.apply({ id: 'collect', name: 'Ошибки', type: 'collect', position: [0, 0], parameters: { source: 'sentry', connection: 'sentry' } } as GraphNode, signal);
   const result = await run.apply(analyst(), signal);
   expect(result).toMatchObject({ summary: 'Пять ошибок в расчёте суммы. Подробности: [ссылка]\nСледующий шаг — проверить скидки.' });
   expect(started()).not.toHaveProperty('model');
@@ -153,22 +149,23 @@ it('lists the models of the account for the role settings, without the hidden on
   ]);
 });
 
-// S6-17.3e3: the meaning of a comment, decided in a sealed thread of its own.
-it.each([true, false])('asks a sealed thread whether a comment means what the person waits for (%s)', async match => {
+// S8-10: whether a change is what the person described, decided in a sealed thread of its own.
+it.each([true, false])('asks a sealed thread whether a change is what the person waits for (%s)', async match => {
   matches = match;
   says = 'Срок назван: пятница. ' + link;
-  const verdict = await agent.checkWatch(agent.owner()!, { meaning: 'Назван срок', text: 'Починим в пятницу\n```ts\nconst total = 1\n```' }, new AbortController().signal);
+  const verdict = await agent.checkWatch(agent.owner()!, { condition: 'Назван срок', before: 'Разбираемся', now: 'Починим в пятницу' }, new AbortController().signal);
   expect(verdict).toEqual({ match, summary: 'Срок назван: пятница. [ссылка]' });
   expect(started()).toMatchObject({ sandbox: 'read-only', config: { 'features.shell_tool': false, 'features.memories': false, 'features.plugins': false } });
   expect(String(started().cwd)).toContain(join('workspace', 'sealed'));
   const turn = JSON.stringify(sent.find(item => item.method === 'turn/start')!.params);
-  expect(turn).toContain('Починим в пятницу');
-  expect(turn).not.toContain('const total');
+  for (const part of ['Назван срок', 'Разбираемся', 'Починим в пятницу']) expect(turn).toContain(part);
+  // What was read never becomes an instruction of the thread.
+  expect(JSON.stringify(started())).not.toContain('Починим');
   expect(readdirSync(join(home, 'workspace', 'sealed'))).toEqual([]);
 });
 
 it('does not check a watch of another account', async () => {
-  await expect(agent.checkWatch('f'.repeat(64), { meaning: 'Назван срок', text: 'Завтра' }, new AbortController().signal)).rejects.toThrow();
+  await expect(agent.checkWatch('f'.repeat(64), { condition: 'Назван срок', before: '', now: 'Завтра' }, new AbortController().signal)).rejects.toThrow();
   expect(sent.some(item => item.method === 'turn/start')).toBe(false);
 });
 

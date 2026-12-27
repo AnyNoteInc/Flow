@@ -1,4 +1,3 @@
-import type { MessageRouting } from './message-routing';
 import { recordedIssueMatches, recordedPaymentProject } from '@flow/integrations';
 import type { Storage } from '@flow/db';
 import type { RunQueue } from '@flow/engine';
@@ -22,25 +21,18 @@ interface Options {
   catalog: WorkflowCatalog;
   builtinReady(): boolean;
   notify(card: CommandCard): void;
-  messages?: MessageRouting;
   observe?(id: string, event: RoutedEvent): void;
-  /**
-   * S6-17.3a: outside the test profile, issues come from the company's Sentry and are checked
-   * against its connection. Without this the recorded issues and the payment rule apply.
-   */
-  issues?(event: RoutedEvent): boolean;
-  /** S6-17.3e1: whether the built-in process has a company repository for this error. */
-  builtinFits?(event: RoutedEvent): boolean;
 }
 
-export function eventRouting({ db, commands, redactor, queue, deploy, catalog, builtinReady, notify, observe, messages, issues, builtinFits }: Options) {
+/** Rules for the recorded events of the training profile. The released app receives no events and has none of this (S8-04). */
+export function eventRouting({ db, commands, redactor, queue, deploy, catalog, builtinReady, notify, observe }: Options) {
   const store = db.routing;
-  if (!issues) store.save(paymentRule, true);
+  store.save(paymentRule, true);
   function inScope(rule: RouteRule) {
-    return !!issues || rule.workflowId !== paymentRule.workflowId || rule.project === paymentRule.project;
+    return rule.workflowId !== paymentRule.workflowId || rule.project === paymentRule.project;
   }
   function knownSource(event: RoutedEvent, workflowId?: string) {
-    return (issues ? issues(event) : recordedIssueMatches(event, workflowId)) && (!event.issue || event.externalId === event.issue.externalId);
+    return recordedIssueMatches(event, workflowId) && (!event.issue || event.externalId === event.issue.externalId);
   }
 
   function version(rule: RouteRule) {
@@ -60,7 +52,7 @@ export function eventRouting({ db, commands, redactor, queue, deploy, catalog, b
     const binding = version(rule);
     return store.get(rule.id)?.revision === rule.revision && knownSource(event, rule.workflowId) && matchesEvent(rule, event) &&
       rights === db.publications.rights(rule.workflowId) && binding !== undefined && sameRevision(binding, action.version) &&
-      (binding ? deploy.state(rule.workflowId) === 'ready' : builtinReady() && !!event.issue && (builtinFits?.(event) ?? true));
+      (binding ? deploy.state(rule.workflowId) === 'ready' : builtinReady() && !!event.issue);
   }
 
   function start(action: RouteAction, rights: string) {
@@ -145,11 +137,10 @@ export function eventRouting({ db, commands, redactor, queue, deploy, catalog, b
         throw new Error('Unavailable route');
       return store.save(rule);
     },
-    accept, validate, results, messages, flush: () => { deliver(); messages?.flush(); },
+    accept, validate, results, flush: () => deliver(),
     route: (event: RoutedEvent) => results(accept(event)),
 
     recover() {
-      messages?.flush();
       observePending();
       deliver();
       commands.recover('route');

@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -75,11 +74,13 @@ it('runs a shell in the folder, takes Enter as a new line and ends the commands 
   await terminals.write(terminal, b64('pwd; echo "$MARK:$CODEX_HOME:"\r'));
   await until(() => (seen.text.get(terminal) ?? '').includes('flow-test::'));
   expect(seen.text.get(terminal)).toContain(folder);
-  await terminals.write(terminal, b64('sleep 4711 & echo started\r'));
-  await until(() => (seen.text.get(terminal) ?? '').includes('started'));
-  expect(execFileSync('pgrep', ['-f', 'sleep 4711']).toString().trim()).not.toBe('');
+  await terminals.write(terminal, b64('sleep 4711 & echo "job:$!:"\r'));
+  await until(() => /job:\d+:/.test(seen.text.get(terminal) ?? ''));
+  // By its own number: a search by name finds the same test running next to this one.
+  const job = Number(/job:(\d+):/.exec(seen.text.get(terminal)!)![1]);
+  expect(process.kill(job, 0)).toBe(true);
   await terminals.shutdown();
-  await until(() => { try { execFileSync('pgrep', ['-f', 'sleep 4711']); return false; } catch { return true; } });
+  await until(() => { try { process.kill(job, 0); return false; } catch { return true; } });
   expect(seen.exits.get(terminal)).toBeNull();
   await expect(terminals.open(second, { cwd: folder, command: ['/bin/sh'], env: {}, size: { cols: 80, rows: 24 } })).rejects.toThrow('offline');
 });

@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import { memoryInbox } from './memory-inbox.js';
 import type Database from 'better-sqlite3';
 import {
-  defaultProcessMemory, digest, indexedMemory, memoryDocument, memoryId, memoryScope, type MemoryScope, memoryRef, type MemoryRef, memoryUsage,
-  memoryPreferences, processMemorySettings, runId, scopeName, type ExecutionMode, type MemoryDocument, type MemoryEntry, type MemoryUsage, type ProcessMemorySettings,
+  defaultProcessMemory, digest, indexedMemory, memoryAreaNames, memoryDocument, memoryId, memoryScope, type MemoryScope, memoryRef, type MemoryRef, memoryUsage,
+  memoryPreferences, processMemorySettings, relevance, runId, scopeName, searchable, searchTerms, type ExecutionMode, type MemoryDocument, type MemoryEntry, type MemoryUsage, type ProcessMemorySettings,
 } from '@flow/shared';
 
 const stamp = ({ id, text, scope, source }: MemoryEntry) =>
@@ -20,11 +20,12 @@ export function processMemoryStore(db: Database.Database, mode: ExecutionMode) {
   return (identity: string | undefined) => {
     const owner = digest.parse(identity);
     const where = 'owner=? AND mode=?';
-    const select = `SELECT e.entry, e.revision,
+    const columns = `SELECT e.entry, e.revision,
       (SELECT max(ts) FROM runtime.memory_usage u WHERE u.owner=e.owner AND u.mode=e.mode AND u.id=e.id AND u.stamp=e.stamp) AS used,
       (SELECT run_id FROM runtime.memory_usage u WHERE u.owner=e.owner AND u.mode=e.mode AND u.id=e.id AND u.stamp=e.stamp
-        ORDER BY ts DESC,rowid DESC LIMIT 1) AS lastRun
-      FROM runtime.memory_entries e `;
+        ORDER BY ts DESC,rowid DESC LIMIT 1) AS lastRun`;
+    const from = ' FROM runtime.memory_entries e ';
+    const select = columns + from;
     const filter = ' WHERE e.owner=? AND e.mode=?';
     function bound() {
       return !!db.prepare('SELECT 1 FROM memory_library WHERE ' + where).get(owner, mode);
@@ -72,7 +73,8 @@ export function processMemoryStore(db: Database.Database, mode: ExecutionMode) {
         const index = db.prepare('INSERT INTO runtime.memory_index(rowid,content) VALUES(?,?)');
         for (const doc of documents) for (const entry of doc.entries) {
           const row = insert.run(owner, mode, entry.id, scopeName(doc.scope), doc.revision, JSON.stringify(entry), stamp(entry));
-          index.run(row.lastInsertRowid, entry.text);
+          const { scope } = doc;
+          index.run(row.lastInsertRowid, searchable([memoryAreaNames[scope.kind], 'key' in scope ? scope.key : '', doc.title, entry.text].join(' ')));
         }
       }).immediate();
     }
@@ -82,14 +84,23 @@ export function processMemoryStore(db: Database.Database, mode: ExecutionMode) {
       if (!row) throw new Error('Запись памяти недоступна.');
       return indexed(row);
     }
-    function list(query = '') {
+    // Without a query the pinned notes come first, then the newest. Notes of one save keep their order in the file.
+    function list(query = '', { kind, key }: { kind?: MemoryScope['kind']; key?: string } = {}) {
       if (typeof query !== 'string' || query.length > 240) throw new Error('Invalid memory query');
-      const words = query.match(/[\p{L}\p{N}]+/gu);
-      if (query.trim() && !words?.length) return [];
-      const term = words?.slice(0, 16).map(word => '"' + word + '"*').join(' AND ');
-      return db.prepare<unknown[], Row>(select + (term ? 'JOIN runtime.memory_index f ON f.rowid=e.row_id' : '') +
-        filter + (term ? ' AND f.content MATCH ?' : '') + ' ORDER BY e.scope,e.id')
-        .all(owner, mode, ...term ? [term] : []).map(indexed);
+      const terms = searchTerms(query);
+      if (query.trim() && !terms.length) return [];
+      const area = !kind ? [] : key ? [kind + ':' + key, ''] : [kind, kind + ':%'];
+      const narrowed = filter + (area.length ? ' AND (e.scope=? OR e.scope LIKE ?)' : '');
+      if (!terms.length) return db.prepare<unknown[], Row>(select + narrowed +
+        " ORDER BY json_extract(e.entry,'$.pinned') DESC,json_extract(e.entry,'$.confirmedAt') DESC,e.row_id")
+        .all(owner, mode, ...area).map(indexed);
+      const rows = db.prepare<unknown[], Row & { content: string }>(columns + ',f.content' + from +
+        'JOIN runtime.memory_index f ON f.rowid=e.row_id' + narrowed + ' AND f.content MATCH ? ORDER BY e.row_id')
+        .all(owner, mode, ...area, terms.map(({ stem }) => '"' + stem + '"*').join(' OR '));
+      const scores = relevance(rows.map(row => row.content), terms);
+      return rows.map((row, i) => ({ item: indexed(row), score: scores[i]! }))
+        .sort((a, b) => b.score - a.score || Date.parse(b.item.entry.confirmedAt) - Date.parse(a.item.entry.confirmedAt))
+        .map(({ item }) => item);
     }
     function capture(refs: MemoryRef[]) {
       const captured = refs.map(ref => {
@@ -126,6 +137,10 @@ export function processMemoryStore(db: Database.Database, mode: ExecutionMode) {
     function audit(action: string, id: string, revision: string) {
       db.prepare("INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,'user',?,?,?)")
         .run(Date.now(), 'memory.' + action, id, JSON.stringify([revision]));
+    }
+    /** The person's own notes, written in the same moment: no request to answer, one line per note in the history. */
+    function added(ids: string[], revision: string) {
+      db.transaction(() => { for (const id of ids) audit('added', memoryId.parse(id), digest.parse(revision)); }).immediate();
     }
     function beginChange(action: 'update' | 'forget', id: string, scope: MemoryScope, previous: string, expected: string) {
       db.transaction(() => {
@@ -184,6 +199,6 @@ export function processMemoryStore(db: Database.Database, mode: ExecutionMode) {
         return count;
       }).immediate();
     }
-    return { beginChange, recoverChanges, inbox, cleanupDue, completeCleanup, bound, claim, preferences, settings, configure, rebuild, get, list, capture, record, used, usedEntries };
+    return { added, beginChange, recoverChanges, inbox, cleanupDue, completeCleanup, bound, claim, preferences, settings, configure, rebuild, get, list, capture, record, used, usedEntries };
   };
 }

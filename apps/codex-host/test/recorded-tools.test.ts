@@ -12,7 +12,7 @@ async function connect() {
   const replies = new Map<string, HostMessage>();
   const host = createHost({
     home: folder, cwd: folder, version: 'sample', workflowFixture: chat,
-    transport: (_, tools) => replayTransport(folder, 'sample', chat, tools),
+    transport: tools => replayTransport(folder, 'sample', chat, tools),
     post(message) {
       if (message.type === 'bindTools') {
         const { id, session, threadId } = message;

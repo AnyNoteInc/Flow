@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { Terminal, type IBufferCell, type IBufferLine } from '@xterm/headless'
 import { Button, Menu } from '@flow/design-system'
-import { maxTerminals, type ChatState, type TerminalInfo, type TerminalSize, type WorkingCopyChanges } from '@flow/shared'
+import { maxTerminals, type ChatState, type TerminalInfo, type TerminalScreen as Printed, type TerminalSize, type WorkingCopyChanges } from '@flow/shared'
 import { TerminalAdd, X } from './icons'
 
 type Key = Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'altKey' | 'metaKey' | 'shiftKey'>
@@ -86,6 +86,22 @@ export function lineRuns(line: IBufferLine | undefined, cols: number, cell: IBuf
   return runs
 }
 
+/** The open terminals, one chosen, and what opens another. */
+export function TerminalTabs({ list, active, choose, close, name, add }: {
+  list: readonly TerminalInfo[]; active?: string; choose: (id: string) => void; close: (id: string) => void; name: (item: TerminalInfo) => string; add?: ReactNode
+}) {
+  return <div className="terminal-bar">
+    <div className="terminal-tabs" role="list" aria-label="Терминалы">
+      {list.map((item, index) => <span key={item.id} role="listitem" data-active={item.id === active || undefined}>
+        <button type="button" aria-pressed={item.id === active} onClick={() => choose(item.id)} title={name(item)}>
+          {index + 1}. {name(item)}{item.ended ? ' · завершён' : ''}</button>
+        <Button variant="icon" aria-label={'Закрыть терминал ' + (index + 1)} title="Закрыть терминал" onClick={() => close(item.id)}><X size={16} /></Button>
+      </span>)}
+    </div>
+    {add}
+  </div>
+}
+
 const limitHint = 'Открыто четыре терминала. Закройте один, чтобы открыть новый.'
 /** The «Терминал» tab: the person's shells in the working copies of the session. */
 export function Terminals({ state }: { state: ChatState }) {
@@ -136,33 +152,25 @@ export function Terminals({ state }: { state: ChatState }) {
       return rest
     })
   }
+  const attach = useCallback((id: string) => window.flow!.terminal.attach({ threadId, generation, id }), [threadId, generation])
   const shown = list.find(item => item.id === active)
   const add = copies?.length === 1 ? <Button variant="icon" aria-label={'Новый терминал в «' + copies[0]!.title + '»'} title="Новый терминал"
     onClick={() => void start(copies[0]!.id)}><TerminalAdd size={20} /></Button> : copies?.length ?
     <Menu label="Новый терминал" icon={<TerminalAdd size={20} />} actions={copies.map(copy => ({ label: copy.title, onSelect: () => void start(copy.id) }))} /> : null
   return <div className="terminals">
-    <div className="terminal-bar">
-      <div className="terminal-tabs" role="list" aria-label="Терминалы">
-        {list.map((item, index) => <span key={item.id} role="listitem" data-active={item.id === active || undefined}>
-          <button type="button" aria-pressed={item.id === active} onClick={() => setActive(item.id)} title={item.title}>
-            {index + 1}. {item.title}{item.ended ? ' · завершён' : ''}</button>
-          <Button variant="icon" aria-label={'Закрыть терминал ' + (index + 1)} title="Закрыть терминал" onClick={() => void close(item.id)}><X size={16} /></Button>
-        </span>)}
-      </div>
-      {add}
-    </div>
+    <TerminalTabs list={list} active={active} choose={setActive} close={id => void close(id)} name={item => item.title} add={add} />
     {error && <p role="alert">{error}</p>}
     {copies && !copies.length && !list.length && <p className="changes-empty">
       Терминал открывается в рабочей копии сессии. Здесь появятся рабочие копии прогонов, на которые ссылается сессия.</p>}
     {copies?.length && !list.length ? <p className="changes-empty">Откройте терминал кнопкой справа. Команды выполняются с вашими правами, агент их не видит.
       Файлы рабочей копии писал агент: всё, что из них запускается, тоже получает ваши права.</p> : null}
-    {shown && <TerminalScreen key={shown.id} info={shown} threadId={threadId} generation={generation} />}
+    {shown && <TerminalScreen key={shown.id} info={shown} attach={attach} />}
   </div>
 }
 
 const scrollback = 3000
-/** One shell: the screen drawn from the emulator and the keys sent to the core. */
-function TerminalScreen({ info, threadId, generation }: { info: TerminalInfo; threadId: string; generation: number }) {
+/** One shell: the screen drawn from the emulator and the keys sent to the core. `attach`: what it printed so far. */
+export function TerminalScreen({ info, attach }: { info: TerminalInfo; attach: (id: string) => Promise<Printed> }) {
   const [, redraw] = useState(0)
   const [focused, setFocused] = useState(false)
   const term = useRef<Terminal>(null)
@@ -192,7 +200,7 @@ function TerminalScreen({ info, threadId, generation }: { info: TerminalInfo; th
       else if (event.end > seen) { seen = event.end; emulator.write(event.data) }
     })
     let live = true
-    window.flow?.terminal.attach({ threadId, generation, id }).then(({ data, end }) => {
+    void attach(id).then(({ data, end }) => {
       if (!live) return
       emulator.write(data)
       seen = end
@@ -206,7 +214,7 @@ function TerminalScreen({ info, threadId, generation }: { info: TerminalInfo; th
       parsed.dispose(); scrolled.dispose(); replies.dispose()
       cancelAnimationFrame(frame)
     }
-  }, [id, threadId, generation])
+  }, [id, attach])
   useEffect(() => () => { term.current?.dispose() }, [])
   // The panel decides the size: as many cells as fit, sent to the PTY once the person stops resizing.
   useLayoutEffect(() => {
@@ -285,7 +293,7 @@ function TerminalScreen({ info, threadId, generation }: { info: TerminalInfo; th
         }}
         onPaste={event => { event.preventDefault(); paste(event.clipboardData.getData('text/plain')) }} />
     </div>
-    <p className="terminal-hint">{info.ended ? 'Оболочка завершилась' + (info.ended.code !== null ? ' с кодом ' + info.ended.code : '') + '.' :
+    <p className="terminal-hint">{info.ended ? (info.run ? 'Команда' : 'Оболочка') + ' завершилась' + (info.ended.code !== null ? ' с кодом ' + info.ended.code : '') + '.' :
       'Shift+Esc — выйти из терминала. Shift+PageUp — прокрутить назад.'}</p>
   </div>
 }

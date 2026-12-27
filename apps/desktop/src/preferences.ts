@@ -46,7 +46,7 @@ export function systemPreferences(simulated: boolean, deliver: (kind: NoticeKind
       case 'close': return current.tray ? 'tray' : 'quit';
     }
   }
-  return { simulated, apply, notify, preview,
+  return { simulated, apply, notify, preview, notifies: () => current.notifications,
     status: (versions: Versions): SystemSettings => ({ ...versions, simulated, ...current, loginItem: loginState() }) };
 }
 

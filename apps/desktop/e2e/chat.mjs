@@ -12,12 +12,12 @@ stageFourProfiles('replay chat stays offline, preserves a thread across navigati
     desktop = await launchDesktop(home);
     const page = await desktop.firstWindow();
     page.setDefaultTimeout(8000);
-    await page.getByRole('link', { name: 'Обзор', exact: true }).click();
+    await page.getByRole('link', { name: 'Чат', exact: true }).click();
     await page.getByRole('button', { name: 'Проверка связи', exact: true }).click();
     await page.getByRole('button', { name: 'Отправить сообщение' }).click();
     await page.getByText('Связь с тестовым тредом установлена.').waitFor();
     await page.getByRole('link', { name: 'Входящие', exact: true }).click();
-    await page.getByRole('link', { name: 'Обзор', exact: true }).click();
+    await page.getByRole('link', { name: 'Чат', exact: true }).click();
     await page.getByText('Связь с тестовым тредом установлена.').waitFor();
     await page.getByRole('textbox', { name: 'Сообщение', exact: true }).fill('Продолжить проверку');
     await page.keyboard.press('Enter');
@@ -27,7 +27,7 @@ stageFourProfiles('replay chat stays offline, preserves a thread across navigati
       await assert.rejects(page.evaluate(input => window.flow.chat.send(input), { threadId: 'main', generation, text }));
     }
     await assert.rejects(page.evaluate(() => window.flow.chat.state('other')));
-    await openTab(page, 'Расширения', 'Подключения');
+    await openTab(page, 'Расширения', 'Codex');
     await page.getByRole('button', { name: 'Выйти' }).click();
     await page.getByRole('button', { name: 'Подключить запись' }).waitFor();
     assert.deepEqual((await page.evaluate(() => window.flow.chat.state('main'))).messages, []);

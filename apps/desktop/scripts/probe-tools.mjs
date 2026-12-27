@@ -97,7 +97,7 @@ try {
     }
     frames.length = offered.length = catalogs.length = outputs.length = 0;
     const events = [];
-    const base = stdioTransport({ ...paths, binary, disablePlugins: true, gatewayToken: gateway.endpoint.token, ...(allowed && { lease }) });
+    const base = stdioTransport({ ...paths, binary, gatewayToken: gateway.endpoint.token, ...(allowed && { lease }) });
     const rpc = new RpcClient({ ...base, start: (receive, closed) => base.start(message => { events.push(message); receive(message); }, closed) }, () => {}, () => {});
     try {
       const hello = await rpc.initialize();

@@ -13,7 +13,7 @@ it('filters first, then ranks pins and relevant notes stably within the serializ
   const data = [
     row('m', user, { pinned: false }), row('s', { kind: 'workflow', key: 'digest' }),
     row('a', { kind: 'agent', key: 'reviewer' }), row('r', { kind: 'repo', key: 'other' }),
-    row('n', user, { text: 'Не связано.', pinned: false }), row('p', { kind: 'people' }),
+    row('n', user, { text: 'Не связано.', pinned: false }), row('p', { kind: 'people' }), row('t', { kind: 'topic', key: 'digest' }),
     row('z', user, { source: { kind: 'mail', id: 'id', external: 'yes', repo: 'billing-api', internal: true } }),
     row('f', user, { source: { kind: 'run', id: 'id', external: 'yes', repo: 'other', internal: false } }),
     row('x', user, { expiresAt: new Date(task.now).toISOString() }),

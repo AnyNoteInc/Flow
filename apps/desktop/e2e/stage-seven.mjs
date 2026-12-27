@@ -38,7 +38,7 @@ test('stage 7: a process fills a form under the person\'s saved sign-in and send
     }
     const restart = async sentry => { await app.close(); app = undefined; await open(sentry); };
     const panelTab = async name => {
-      await page.getByRole('link', { name: 'Обзор', exact: true }).click();
+      await page.getByRole('link', { name: 'Чат', exact: true }).click();
       const panel = page.getByRole('complementary', { name: 'Рабочая панель' });
       if (!await panel.isVisible()) await page.getByRole('button', { name: 'Рабочая панель' }).click();
       await panel.getByRole('tab', { name }).click();

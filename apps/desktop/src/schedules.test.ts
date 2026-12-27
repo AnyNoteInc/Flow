@@ -8,7 +8,7 @@ import { createRedactor } from '@flow/logging';
 import { summaryGraph, type ScheduleTrigger } from '@flow/shared';
 import { workflowCatalog } from './workflow-catalog';
 import { publicationService, revisionOf } from './publication';
-import { summaryFixture } from './summary';
+import { summaryFixture, testedProfiles } from './summary';
 import { firstDate, nextDates, scheduleRunner } from './schedules';
 
 const schedule: ScheduleTrigger = { kind: 'schedule', cron: '0 9 * * 1-5', timeZone: 'Europe/Moscow', catchUp: true };
@@ -20,13 +20,13 @@ let now: number;
 let clock: ReturnType<typeof scheduleRunner>;
 let online = true;
 let flaky = 0;
-const failed = vi.fn();
+const failed = vi.fn(), blocked = vi.fn();
 
 async function open() {
   db = await openStorage(root, { mode: 'replay', migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
-  clock = scheduleRunner({ db, changed: vi.fn(), failed, now: () => now,
+  clock = scheduleRunner({ db, changed: vi.fn(), blocked, failed, now: () => now,
     deploy: {
-      state: () => online ? 'ready' : 'blocked',
+      state: () => online ? 'ready' : 'blocked', blocked: () => online ? undefined : 'rights',
       enqueue: (workflow, version, input, priority, origin) => {
         if (!origin?.canStart?.()) throw new Error('Unavailable');
         if (flaky > 0) { flaky--; throw new Error('Engine restarting'); }
@@ -39,6 +39,7 @@ beforeEach(async () => {
   online = true;
   flaky = 0;
   failed.mockClear();
+  blocked.mockClear();
   now = Date.parse('2026-12-18T05:50Z');
   root = mkdtempSync(join(tmpdir(), 'flow-cron-'));
   for (const dir of ['state', 'backups', 'workflows']) mkdirSync(join(root, dir));
@@ -54,7 +55,7 @@ function prepare(trigger = schedule, action: 'publish' | 'unpublish' | 'archive'
   if (action === 'publish') db.graphs.recordTest({ id, version, testId: randomUUID(), ok: true,
     finishedAt: new Date(now).toISOString(), executionId: '1', fixture: fixture.fixture, steps: graph.nodes.map(n => n.id),
     sent: 0, events: 3, channel: 'billing', summary: 'Результат' });
-  const service = publicationService(catalog, { validate: fixture.validate, checked: () => db.graphs.tested(id, version) }, db, vi.fn());
+  const service = publicationService(catalog, { validate: fixture.validate, profiles: graph => testedProfiles(graph), checked: () => db.graphs.tested(id, version) }, db, vi.fn());
   const next = service.request({ id, version, action });
   const original = db.publications.get(next.id);
   return (decision: 'approve' | 'reject' = 'approve') => {
@@ -85,7 +86,7 @@ it('computes weekdays in the chosen zone and handles both daylight-saving transi
 
 it.each([true, false])('honors catch-up=%s across sleep and restart, once per deadline', async catchUp => {
   const card = prepare({ ...schedule, catchUp })();
-  expect(db.publications.rights(id)).toBe(card.content.rights);
+  expect(db.publications.rights(id, card.content.version.revision)).toBe(card.content.rights);
   clock.connect();
   clock.suspend();
   now = Date.parse('2026-12-21T07:00Z');
@@ -102,6 +103,20 @@ it.each([true, false])('honors catch-up=%s across sleep and restart, once per de
   clock.tick();
   expect(db.runs.list()).toHaveLength(catchUp ? 3 : 1);
   expect(failed).not.toHaveBeenCalled();
+});
+
+it('asks once per deadline about a process that waits for a new decision, and says so in the list', () => {
+  prepare()();
+  clock.connect();
+  online = false;
+  now = Date.parse('2026-12-18T06:00Z');
+  clock.tick();
+  now += 60_000;
+  clock.tick();
+  expect(blocked).toHaveBeenCalledExactlyOnceWith(id);
+  expect(clock.list()[0]).toMatchObject({ available: false, blocked: 'rights' });
+  online = true;
+  expect(clock.list()[0]).toMatchObject({ available: true, blocked: undefined });
 });
 
 it('persists a manual pause and invalidates a proposal whose previous binding was changed', async () => {
@@ -169,4 +184,25 @@ it.each(['unpublish', 'archive'] as const)('does not run a rejected, blocked or 
   clock.tick();
   expect(db.runs.list()).toHaveLength(0);
   expect(clock.list()).toHaveLength(0);
+});
+
+it('asks for the mailbox of each process on its own when two are due at the same minute (S8-11)', async () => {
+  clock.close();
+  const plan = (workflowId: string) => ({ workflowId, trigger: schedule, nextAt: now, version: { revision: 1, digest: 'c'.repeat(64) }, enabled: true, activation: workflowId, control: 1 });
+  const enqueue = vi.fn(), asked: Record<string, (ready: boolean) => void> = {};
+  vi.spyOn(db.schedules, 'list').mockReturnValue([plan('first'), plan('second')] as never);
+  vi.spyOn(db.schedules, 'get').mockImplementation(workflow => plan(workflow) as never);
+  vi.spyOn(db.schedules, 'advance').mockReturnValue(undefined as never);
+  vi.spyOn(db.runs, 'scheduled').mockReturnValue(false as never);
+  vi.spyOn(db.publications, 'latest').mockImplementation(workflow => ({ stage: 'applied',
+    card: { id: workflow, content: { action: 'publish', version: plan(workflow).version, name: workflow, project: 'personal', mailbox: 'apple', trigger: schedule } } }) as never);
+  clock = scheduleRunner({ db, changed: vi.fn(), failed, now: () => now,
+    mailReady: workflow => new Promise(resolve => { asked[workflow] = resolve; }), deploy: { state: () => 'ready', blocked: () => undefined, enqueue } });
+  clock.connect();
+  expect(Object.keys(asked)).toEqual(['first', 'second']);
+  asked.second!(true);
+  await vi.waitFor(() => expect(enqueue.mock.calls.map(call => call[0])).toEqual(['second']));
+  asked.first!(false);
+  await new Promise(resolve => setImmediate(resolve));
+  expect(enqueue).toHaveBeenCalledTimes(1);
 });
