@@ -10,8 +10,8 @@ export const defaultSchedule: ScheduleTrigger = { kind: 'schedule', cron: '0 9 *
 export function showTime(date: string, timeZone: string) {
   return new Date(date).toLocaleString('ru-RU', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone })
 }
-export function TriggerForm({ draft, initial, saved, cancel }: {
-  draft: VersionedWorkflow; initial: WorkflowTrigger; saved: (result: VersionedWorkflow) => void; cancel: () => void
+export function TriggerForm({ draft, initial, live, saved, cancel }: {
+  live: boolean; draft: VersionedWorkflow; initial: WorkflowTrigger; saved: (result: VersionedWorkflow) => void; cancel: () => void
 }) {
   const [trigger, edit] = useState<WorkflowTrigger>(initial)
   const [calculated, setPreview] = useState<{ source: ScheduleTrigger; dates: string[] }>()
@@ -51,7 +51,7 @@ export function TriggerForm({ draft, initial, saved, cancel }: {
       }
     }}>
       <Option value="manual">Вручную</Option><Option value="schedule">По расписанию</Option>
-      <Option value="event">По событию</Option><Option value="chat">Из чата</Option>
+      {!live && <Option value="event">По событию</Option>}<Option value="chat">Из чата</Option>
     </Select></label>
     {trigger.kind === 'event' && <>
       <label>Источник<Select className="flow-field" disabled={busy} value={trigger.source} onChange={next =>

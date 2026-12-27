@@ -104,7 +104,7 @@ function NewNote({ generation, notify }: { generation: number; notify: (value: s
     <label>Область заметки<Select value={kind} onChange={next => area(next as Area)}>
       {Object.entries(names).map(([id, name]) => <Option key={id} value={id}>{name}</Option>)}</Select></label>
     {keyed && <label>Идентификатор<Field maxLength={40} placeholder={kind === 'agent' ? 'developer' :
-      kind === 'workflow' ? 'sentry-fix' : 'billing-api'} value={key} onChange={event => name(event.target.value)} /></label>}
+      kind === 'workflow' ? 'daily-mail' : 'billing-api'} value={key} onChange={event => name(event.target.value)} /></label>}
     <label>Новая заметка<textarea maxLength={1200} rows={3} placeholder="Что пригодится в следующем прогоне?"
       value={text} onChange={event => edit(event.target.value)} /></label>
     {error && <p role="alert">Проверьте область, идентификатор и текст заметки.</p>}

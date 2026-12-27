@@ -9,7 +9,7 @@ import { powerMonitor } from 'electron';
 import { createWatcher, type WatchOptions } from '@flow/watch';
 import type { Storage } from '@flow/db';
 import type { Redactor, SessionLogger } from '@flow/logging';
-import { commChannel, companyWatchable,sourceKind,standardLimits,type PollableConnection } from '@flow/shared';
+import { commChannel,sourceKind,standardLimits } from '@flow/shared';
 import type { EventChannel, FlowEvents, WatchInput } from '@flow/shared';
 import type { Handlers } from './gateway';
 
@@ -19,7 +19,7 @@ export interface WatchAccount {
 }
 type Publish = <E extends EventChannel>(channel: E, payload: FlowEvents[E]) => void;
 
-// The recorded objects of the test profile. Outside it a watch follows what a saved connection reads (S6-17.3e3).
+// The recorded objects of the test profile. Outside it nothing delivers such events any more (S8-04).
 function recorded(item: WatchInput) {
   if (item.project !== 'billing') return false;
   switch (item.source) {
@@ -30,10 +30,10 @@ function recorded(item: WatchInput) {
 }
 
 export function watchService(db: Storage, account: WatchAccount, publish: Publish, logs: SessionLogger, redactor: Redactor,
-  catalog: WorkflowCatalog, deploy: WorkflowDeployments, start: SessionStart, queue: RunQueue,
-  connections: () => PollableConnection[]) {
+  catalog: WorkflowCatalog, deploy: WorkflowDeployments, start: SessionStart, queue: RunQueue) {
   const live = db.runs.mode !== 'replay';
-  const available = (item: WatchInput) => live ? companyWatchable(connections(), item) : recorded(item);
+  const available = (item: WatchInput) => !live && recorded(item);
+  const removed = (item: WatchInput) => live || commChannel.safeParse(item.source).success;
   function user(generation: number) {
     const owner = account.owner(generation);
     if (!owner) throw new Error('Session changed');
@@ -57,7 +57,7 @@ export function watchService(db: Storage, account: WatchAccount, publish: Publis
     },
   });
   const waits = replyWaits(db.runs, queue, engine, account.owner,
-    () => logs.log('error', 'watch.cancel.failed', 'Не удалось завершить ожидание ответа'), live);
+    () => logs.log('error', 'watch.cancel.failed', 'Не удалось завершить ожидание ответа'));
   replies = waits;
   powerMonitor.on('suspend', engine.suspend);
   powerMonitor.on('resume', engine.resume);
@@ -73,9 +73,9 @@ export function watchService(db: Storage, account: WatchAccount, publish: Publis
   const changed = () => publish('watches.changed', {});
   const { tools, apply } = observationTools(engine, account.owner, db, changed, permitted, live);
   const handlers: Handlers = {
-    // Requests about a removed channel cannot be approved any more, so they are not shown (S8-03).
+    // Requests about a removed channel or a company system cannot be approved any more, so they are not shown (S8-03, S8-04).
     'inbox.watchRequests': ({ generation }) => db.watchRequests.list(user(generation)).filter(({ proposal: { operation } }) =>
-      !commChannel.safeParse((operation.op === 'create' ? operation.input : operation.previous).source).success),
+      !removed(operation.op === 'create' ? operation.input : operation.previous)),
     'inbox.decideWatchRequest': ({ generation, input }) => {
       const owner = user(generation);
       const result = db.watchRequests.decide(owner, input, (proposal, id) => apply(owner, proposal, id));
@@ -87,14 +87,16 @@ export function watchService(db: Storage, account: WatchAccount, publish: Publis
       try { return decide(user(generation), input); }
       finally { publish('watches.changed', {}); }
     },
-    // An observation of a removed channel stays in the list as stopped, without a word of the conversation.
-    'watches.list': ({ generation }) => engine.list(user(generation)).map(item => commChannel.safeParse(item.source).success ?
-      { ...item, condition: { event: item.condition.event }, action: { kind: 'notify' as const } } : item),
+    // An observation of a removed channel or company system stays in the list as stopped, the channel's without a word of the conversation.
+    'watches.list': ({ generation }) => engine.list(user(generation)).map(item => {
+      const stopped = removed(item) && item.status === 'waiting' ? { ...item, status: 'cancelled' as const } : item;
+      return commChannel.safeParse(item.source).success ? { ...stopped, condition: { event: item.condition.event }, action: { kind: 'notify' as const } } : stopped;
+    }),
     'watches.hits': ({ generation }) => engine.hits(user(generation)),
     'watches.create': ({ generation, input, runId }) => {
       const owner = user(generation);
-      // A watch that nothing can ever trigger is refused outside the test profile instead of waiting in vain.
-      if (commChannel.safeParse(input.source).success || (live && !permitted(owner, input))) throw new Error('Unavailable object');
+      // A watch that nothing can ever trigger is refused instead of waiting in vain.
+      if (removed(input)) throw new Error('Unavailable object');
       if (runId) linked(runId, input);
       return engine.create(owner, input, { creator: 'user', runId });
     },

@@ -11,7 +11,6 @@ import type { Redactor, SessionLogger } from '@flow/logging';
 import { trainingFiles } from '@flow/config';
 import { checkedRoot } from './project-workspaces';
 import { localProject } from './access';
-import { repoAvailability, repositoryTargets } from './repositories';
 import type { Handlers } from './gateway';
 
 type Account = { personalNotes?(generation: number): Promise<string[]>; owner(expected?: number): string | undefined; sessionId(): string | undefined };
@@ -28,11 +27,8 @@ export function processMemories(home: string, db: Storage, account: Account, red
   let active: ReturnType<typeof create> | undefined;
   const sensitive = (text: string) => redactor.containsSecret(text);
   function project(key: string) {
-    // Outside the test profile only a repository whose code may reach Codex lends its notes.
-    if (db.runs.mode !== 'replay') {
-      const item = db.repos.get(key);
-      return !!item && repoAvailability(item, repositoryTargets(db)) === 'available';
-    }
+    // The released app has no repositories that processes work on (S8-04); notes about old ones stay in their files.
+    if (db.runs.mode !== 'replay') return false;
     if (key === localProject.id) return db.access.repo(key);
     const item = db.repos.get(key);
     return !!item && !!checkedRoot(home, db, item);

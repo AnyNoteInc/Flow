@@ -90,7 +90,6 @@ function Breakdown({ report, group, change }: { report: ActivityReport; group: G
     </header>
     <div className="activity-pills">
       <Chip>MR · {row.mr}</Chip><Chip>Черновики · {row.draft}</Chip>
-      <Chip>Расход токенов · Нет данных</Chip>
     </div>
     {report.groups.length > 0 ? <div className="activity-scroll">
       <table><thead><tr>{['Группа', 'Действия', 'Успех', 'Ошибки и сбои', 'Одобрено', 'Отклонено', 'Правки', 'Черновики', 'MR', 'Ждали решения', 'Экран']

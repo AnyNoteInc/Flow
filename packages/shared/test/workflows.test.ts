@@ -148,15 +148,37 @@ it('reads both shapes of an old conversation process and takes the removed steps
   const long = workflowDocument.parse(conversation);
   const nodes = long.nodes.slice(0, 2);
   const short = workflowDocument.parse({ ...long, nodes, connections: connectSteps(nodes) });
-  expect([long, short].map(usesRemovedSteps)).toEqual([true, true]);
-  expect(usesRemovedSteps(graph())).toBe(false);
-  expect(usesRemovedSteps(dailyMailGraph())).toBe(false);
+  expect([long, short].flatMap(old => [usesRemovedSteps(old, false), usesRemovedSteps(old, true)])).toEqual([true, true, true, true]);
+  expect(usesRemovedSteps(graph(), false)).toBe(false);
+  expect(usesRemovedSteps(dailyMailGraph(), true)).toBe(false);
   for (const [old, left] of [[long, ['question', 'result']], [short, ['question']]] as const) {
-    const repaired = withoutRemovedSteps(old);
-    expect(usesRemovedSteps(repaired)).toBe(false);
+    const repaired = withoutRemovedSteps(old, false);
+    expect(usesRemovedSteps(repaired, true)).toBe(false);
     expect(repaired).toMatchObject({ schemaVersion: 1, id: old.id, name: old.name, project: old.project, trigger: { kind: 'manual' } });
     expect(repaired.nodes.map(node => node.id)).toEqual(left);
     expect(workflowDocument.parse(JSON.parse(JSON.stringify(repaired)))).toEqual(repaired);
     expect(() => withTrigger(old, { kind: 'manual' })).toThrow();
   }
+});
+
+// S8-04: the same pair for what read Sentry, GitLab and Jira. Only the released app has lost it.
+it('takes the steps and the trigger of company systems out in the released app only', () => {
+  const summary = summaryGraph('old-summary', 'billing', 'jira');
+  const [collect, analyst, draft] = summary.nodes;
+  const wait = { id: 'answer', name: 'Ожидание ответа', type: 'wait' as const, position: [400, 0] as [number, number],
+    parameters: { source: 'jira' as const, target: 'PAY-12', timeoutMinutes: 60 } };
+  const nodes = [collect!, analyst!, wait, draft!];
+  const whole = workflowDocument.parse({ ...summary, memory: false, trigger: { kind: 'event', source: 'sentry', event: 'issue.created' }, nodes, connections: connectSteps(nodes) });
+  const waiting = workflowDocument.parse({ ...summary, nodes: nodes.slice(1), connections: connectSteps(nodes.slice(1)) });
+  const event = workflowDocument.parse({ ...waiting, trigger: whole.trigger, nodes: [analyst!], connections: {} });
+  for (const old of [summary, whole, waiting, event]) {
+    expect([usesRemovedSteps(old, false), usesRemovedSteps(old, true)]).toEqual([false, true]);
+    expect(withoutRemovedSteps(old, false)).toEqual(old);
+    const repaired = withoutRemovedSteps(old, true);
+    expect(usesRemovedSteps(repaired, true)).toBe(false);
+    expect(repaired).toMatchObject({ id: old.id, trigger: { kind: 'manual' }, nodes: old === event ? [analyst] : [analyst, draft] });
+    expect(repaired.memory).toBe(old.memory);
+  }
+  const daily = withTrigger(withoutRemovedSteps(summary, true), { kind: 'schedule', cron: '0 9 * * *', timeZone: 'Europe/Moscow', catchUp: true });
+  expect(withoutRemovedSteps(daily, true)).toEqual(daily);
 });

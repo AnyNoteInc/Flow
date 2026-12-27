@@ -21,18 +21,15 @@ import { browserAccount, browserAction, browserAddress, browserCard, browserChoi
   browserSitePolicy, browserSiteRule, browserState, maxBrowserAccounts, maxBrowserCards, maxBrowserLogins, maxBrowserSites } from './browser.ts';
 import { computerCard, computerChoice, computerOutcome, computerRule, computerUseStatus, maxComputerCards, maxComputerRules } from './computer.ts';
 import { processMemoryAccount } from './codex-profiles.ts';
-import { serviceCheck } from './services.ts';
 import { extensionUsage } from './extensions.ts';
-import { companyConnectionList, companyConnectionSave, companyConnectionSaveResult, companyConnectionRemove, companyConnectionRemoveResult } from './company-connections.ts';
 import { z } from 'zod';
 import { scheduleView, scheduleDates, scheduleTrigger, scheduleControl, triggerInput } from './schedules.ts';
 import { routeResult, routeRule } from './routing.ts';
 import { commandCard, commandDecision } from './workflow-tools.ts';
 import { createProcess } from './process-templates.ts';
-import { digest, editorResult, assistantReply, assistantRequest, publicationCard, publicationDecision, workflowDocument, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, workflowTestStep, workflowBlock, graphRevision, graphStep, publishInput, removeDraft, removeResult, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey, referenceName } from './workflows.ts';
+import { digest, editorResult, assistantReply, assistantRequest, publicationCard, publicationDecision, workflowDocument, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, workflowTestStep, workflowBlock, graphRevision, graphStep, publishInput, removeDraft, removeResult, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey } from './workflows.ts';
 import { executionMode, runStatus, runPriority, processEvent } from './execution.ts';
 import { deploymentMode, teamApprovalContent, teamEnrollInput, teamOverview, deploymentView } from './team-core.ts';
-import { issueComment, issueCommentDecision, issueCommentRequest } from './issue-comments.ts';
 import { delivery, deliveryTarget, preparedDraft } from './delivery.ts';
 import { updatesStatus } from './updates.ts';
 
@@ -350,12 +347,6 @@ export const requests = {
   'settings.models': { args: none, result: codexModels },
   'settings.access': { args: none, result: accessSettings },
   'settings.editAccess': { args: z.tuple([accessEdit]), result: accessSettings },
-  // S6-17.1: company connections; secret values go in once and never come back.
-  'company.connections.list': { args: none, result: companyConnectionList },
-  'company.connections.save': { args: z.tuple([companyConnectionSave]), result: companyConnectionSaveResult },
-  'company.connections.remove': { args: z.tuple([companyConnectionRemove]), result: companyConnectionRemoveResult },
-  // S6-17.2: through the connectors process, to the connection's own address.
-  'company.connections.check': { args: z.tuple([referenceName]), result: serviceCheck },
   'settings.storage': { args: none, result: storageSummary },
   'settings.backup': { args: none, result: backupFile },
   'settings.backups': { args: z.tuple([memorySession]), result: backupList },
@@ -384,10 +375,6 @@ export const requests = {
   'inbox.decideMail': { args: z.tuple([memorySession.extend({ input: mailDecision })]), result: done },
   'mcp.permissions': { args: z.tuple([memorySession]), result: toolMatrix },
   'mcp.setPermission': { args: z.tuple([editExternalPermission]), result: toolMatrix },
-  /** S6-17.4b: comments for the company Jira that wait for the person, and the sent ones. */
-  'inbox.comments': { args: z.tuple([memorySession]), result: z.array(issueComment).max(100) },
-  'inbox.proposeComment': { args: z.tuple([issueCommentRequest]), result: issueComment },
-  'inbox.decideComment': { args: z.tuple([issueCommentDecision]), result: issueComment },
   'inbox.tools': { args: z.tuple([memorySession]), result: z.array(toolCard).max(80) },
   'inbox.decideTool': { args: z.tuple([toolChoice]), result: done },
   'inbox.browser': { args: z.tuple([memorySession]), result: z.array(browserCard).max(maxBrowserCards) },
@@ -447,8 +434,6 @@ export const requests = {
   'runs.recent': { args: z.tuple([z.strictObject({ workflowId, limit: z.int().min(1).max(100) })]), result: z.array(runSummary).max(100) },
   /** The whole answer of a block: `summary` of the step is its first 500 characters. Null when there is none, or it is not for this account. */
   'runs.output': { args: z.tuple([z.strictObject({ runId, stepId: runId })]), result: z.string().max(65_536).nullable() },
-  /** The merge request of a run in the browser; the core takes the address from its own receipt (S6-17.4). */
-  'runs.openMergeRequest': { args: z.tuple([runId]), result: done },
   'runs.cancel': { args: z.tuple([runId]), result: done },
   'chat.targets': { args: none, result: z.array(chatRouteOption) },
   'chat.route': { args: z.tuple([chatIdentity.extend({ route: chatRoute })]), result: chatState },
@@ -589,7 +574,6 @@ export const events = {
     .refine(({ group, patch }) => settingsArgs.safeParse([group, patch]).success),
   'memory.changed': done,
   'tools.changed': done,
-  'comments.changed': done,
   'mcp.changed': done,
   'mail.changed': done,
   'activity.changed': done,

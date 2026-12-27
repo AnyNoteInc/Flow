@@ -2,12 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import Database from 'better-sqlite3';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createConfigService } from '@flow/config';
 import { openStorage, type Storage } from '@flow/db';
 import type { N8nApi } from '@flow/engine';
 import { createRedactor, createSessionLogger } from '@flow/logging';
-import { connectSteps, sameRevision, type GraphAgentTask, type WorkflowDocument, type WorkflowTestReport } from '@flow/shared';
+import { connectSteps, sameRevision, type AccessSettings, type GraphAgentTask, type WorkflowDocument, type WorkflowTestReport } from '@flow/shared';
 import { processMemories } from './process-memory';
 import { createProcesses } from './processes';
 import { examples, processScope } from './repositories';
@@ -24,7 +25,7 @@ vi.mock('electron', () => ({
 const user = 'a'.repeat(64);
 const quiet = async (): Promise<never> => { throw new Error('Not expected'); };
 let home: string, db: Storage, core: Awaited<ReturnType<typeof createProcesses>>;
-let config: ReturnType<typeof createConfigService>, logs: ReturnType<typeof createSessionLogger>;
+let memories: ReturnType<typeof processMemories>, config: ReturnType<typeof createConfigService>, logs: ReturnType<typeof createSessionLogger>;
 const answer = vi.fn(async (task: GraphAgentTask) => ({ threadId: randomUUID(), model: task.model, report: 'Три задачи на сегодня.' }));
 const executions = new Map<string, string>(), copies = new Map<string, { id: string; name: string; active: boolean }>();
 const api = {
@@ -60,7 +61,7 @@ beforeEach(async () => {
   const redactor = createRedactor();
   logs = createSessionLogger(home, { redactor });
   const account = { owner: () => user, sessionId: () => 'session', checkWatch: quiet };
-  const memories = processMemories(home, db, account, redactor, logs, vi.fn());
+  memories = processMemories(home, db, account, redactor, logs, vi.fn());
   core = await createProcesses(db, logs, vi.fn(), redactor, home, quiet, quiet, quiet as never, answer as never, () => undefined, vi.fn(), quiet, vi.fn(),
     account as never, vi.fn(), memories);
 });
@@ -102,6 +103,15 @@ it.each([
   await expect((async () => tool.run(tool.parse(input), { decision: 'allow', signal: new AbortController().signal, check: () => {},
     subject: { session: 'session', account: user, threadId: randomUUID(), role: 'chat', area: 'watch' } } as never))()).rejects.toThrow('Unavailable object');
   expect(core.handlers['watches.list']!({ generation: 1 })).toEqual([]);
+});
+
+it('shows an observation of a company system as stopped', () => {
+  const file = new Database(join(home, 'flow.db'), { fileMustExist: true }), id = randomUUID(), now = Date.now();
+  const item = { id, revision: 1, status: 'waiting', creator: 'user', createdAt: new Date(now).toISOString(), expiresAt: new Date(now + 86_400_000).toISOString(),
+    source: 'jira', project: 'pay', target: 'PAY-12', condition: { event: 'issue.status', value: 'Done' }, action: { kind: 'notify' }, onExpiry: 'notify', repeat: false };
+  file.prepare(`INSERT INTO watches(id,owner,mode,source,target,expires_at,definition) VALUES(?,?,'live','jira','PAY-12',?,?)`).run(id, user, now + 86_400_000, JSON.stringify(item));
+  file.close();
+  expect(core.handlers['watches.list']!({ generation: 1 })).toEqual([expect.objectContaining({ id, target: 'PAY-12', status: 'cancelled' })]);
 });
 
 it('checks a process on made-up data and does not count a report on the training fixture', async () => {
@@ -149,4 +159,35 @@ it('starts and offers no «Разбор ошибок» without its repository, a
   await core.engine.onReady(api as unknown as N8nApi);
   expect(core.handlers['workflows.list']!()).toEqual([]);
   await expect(core.handlers['runs.start']!({ workflowId: 'sentry-fix' })).rejects.toThrow('Disabled workflow');
+});
+
+const call = async (name: keyof typeof core.tools, input: Record<string, unknown>, subject: object) => core.tools[name]!.run(core.tools[name]!.parse(input),
+  { decision: 'allow', signal: new AbortController().signal, check: () => {}, subject: { session: 'session', account: user, threadId: randomUUID(), ...subject } } as never);
+
+it('offers a chat the process, run and note tools, and none that read a company system', async () => {
+  expect(Object.keys(core.tools)).toEqual(expect.arrayContaining(['workflow_list', 'workflow_create', 'workflow_test', 'workflow_publish',
+    'node_search', 'execution_list', 'workflow_run', 'memory_search', 'memory_propose', 'watch_create', 'watch_list']));
+  expect(Object.keys(core.tools).filter(name => /trace|grafana|elastic|kibana|metric/.test(name))).toEqual([]);
+  expect(await call('workflow_create', { graph: plan }, { role: 'chat' })).toMatchObject({ id: 'plan', revision: 1 });
+  expect(JSON.stringify(await call('workflow_list', {}, { role: 'chat' }))).toContain('План дня');
+  const { tools } = core.handlers['settings.access']!() as AccessSettings;
+  expect(tools.find(item => item.role === 'chat' && item.name === 'workflow_create')).toMatchObject({ effective: 'allow' });
+});
+
+it('gives a running step its notes without their code: a process of the released application has no repository', async () => {
+  const { revision, digest } = await core.handlers['workflows.saveDraft']!({ graph: plan, expected: null }) as { revision: number; digest: string };
+  db.graphs.apply(plan.id, { revision, digest }, 'active');
+  const scope = { kind: 'agent', key: 'analyst' } as const, { library } = memories.session();
+  library.change(scope, library.snapshot(scope).revision, 'm-total', { id: 'm-total', scope, category: 'lesson', by: 'user',
+    text: 'Сумма без начального значения падает: `items.reduce(add)`', source: { kind: 'file', id: 'total', internal: false, external: 'unknown' },
+    pinned: true, expiresAt: null, confirmedAt: '2026-12-01T00:00:00.000Z', confirmedBy: 'user' });
+  const { run } = db.runs.enqueue(plan.id, { source: 'manual', project: 'personal', title: 'Проверка', time: new Date().toISOString(), key: randomUUID() }, 0, { revision, digest });
+  const subject = { role: 'analyst', workflowId: plan.id, runId: run.id };
+  await expect(call('memory_search', { query: 'сумма' }, subject)).rejects.toThrow();
+  db.runs.claim(2, [plan.id]);
+  db.runs.begin(run.id, 'agent', 'plan');
+  const found = JSON.stringify(await call('memory_search', { query: 'сумма' }, subject));
+  expect(found).toContain('Сумма без начального значения');
+  expect(found).not.toContain('reduce');
+  await expect(call('memory_search', { query: 'сумма' }, { ...subject, role: 'reviewer' })).rejects.toThrow();
 });

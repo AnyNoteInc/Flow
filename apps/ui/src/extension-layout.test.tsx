@@ -14,7 +14,6 @@ const usage: ExtensionUsage = extensionUsage.parse({
   ] }],
   skills: [{ name: 'checklist', users: [{ kind: 'profile', name: 'reviewer' }] }],
   servers: [{ name: 'docs', users: [{ kind: 'chat', route: 'personal' }, { kind: 'chat', route: 'mcp' }] }],
-  connections: [{ name: 'jira', users: [{ kind: 'chat', route: 'personal' }] }],
 })
 
 it('keeps the chosen item in the hash next to the other parameters', () => {
@@ -74,7 +73,7 @@ it('rereads the usage on the changes it follows and publishes only the latest an
     extensions: { usage: read } }, 4, publish)
   expect([...listeners.keys()]).toEqual(['workflows.changed', 'config.changed', 'mcp.changed', 'settings.accessChanged'])
   listeners.get('workflows.changed')!()
-  first({ roles: [], skills: [], servers: [], connections: [] })
+  first({ roles: [], skills: [], servers: [] })
   await Promise.resolve(); await Promise.resolve()
   expect(publish.mock.calls).toEqual([[usage]])
   listeners.get('mcp.changed')!()

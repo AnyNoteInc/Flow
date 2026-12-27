@@ -333,3 +333,15 @@ it('accepts a file with channels, warns that they are gone and writes none of th
   for (const profile of [{ channel: 'mail', purpose: 'other' }, { channel: 'telegram', purpose: 'personal', enabled: true }])
     expect(() => f.write({ ...f.value, communications: [profile] } as PortableSettings)).toThrow();
 });
+
+// S8-04: so may the rights of tools that read Grafana, Elasticsearch and Jaeger, which «Поток» has no more.
+it('accepts a file with the rights of removed tools and takes over only the others', async () => {
+  const f = prepare();
+  f.value.permissions.tools.push({ role: 'analyst', name: 'watch_list', policy: 'deny' });
+  f.write();
+  const text = readFileSync(path, 'utf8');
+  expect(text).toContain('watch_list');
+  writeFileSync(path, text.replace('watch_list', 'trace_get'));
+  expect((await f.apply(await f.review())).confirmed).toBe(true);
+  expect(portableSnapshot(db, owner).permissions.tools).toEqual([{ role: 'analyst', name: 'memory_search', policy: 'deny' }]);
+});

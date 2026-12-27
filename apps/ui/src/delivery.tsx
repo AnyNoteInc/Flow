@@ -1,13 +1,13 @@
-import { useEffect, useState, type ReactNode } from 'react'
-import { Button, Chip } from '@flow/design-system'
+import { useEffect, useState } from 'react'
+import { Chip } from '@flow/design-system'
 import type { Delivery, MemoryProposal, RequestResult } from '@flow/shared'
 import { ArrowRight, GitBranch, MessagesSquare } from './icons'
 import './delivery.css'
 
-// `source` is the run itself; `runId` asks for a link to it.
-export function DeliveryResult({ result, source, runId }: { result: Delivery; source: string; runId?: string }) {
+/** `runId` asks for a link to the run. */
+export function DeliveryResult({ result, runId }: { result: Delivery; runId?: string }) {
   const { target, commit } = result
-  const [failed, setFailed] = useState(false)
+  // An older «Поток» delivered to the GitLab of a company (S8-04).
   const company = result.mode === 'live'
   const branch = target.branch.slice(0, target.branch.indexOf('-') + 9) + '…'
   return <section className="delivery" aria-label={company ? 'Результат прогона' : 'Результат тестового прогона'}>
@@ -19,13 +19,6 @@ export function DeliveryResult({ result, source, runId }: { result: Delivery; so
       <span title={target.branch}>{branch}</span> <ArrowRight size={16} /> {target.base}
       <code title={commit}>{commit.slice(0, 8)}</code>
     </div>
-    {company && result.stage !== 'push' && <div>
-      <Button variant="tonal" onClick={() => {
-        setFailed(false)
-        window.flow?.runs.openMergeRequest(source).catch(() => setFailed(true))
-      }}>Открыть в GitLab</Button>
-      {failed && <p role="alert">Не удалось открыть MR. Проверьте подключение GitLab.</p>}
-    </div>}
     {result.stage === 'draft' && <>
       <h4><MessagesSquare size={19} />{target.channel ? 'Черновик ответа · #' + target.channel : 'Черновик ответа'}</h4>
       <pre tabIndex={0} aria-label="Текст черновика">{result.text}</pre>
@@ -37,12 +30,12 @@ export function DeliveryResult({ result, source, runId }: { result: Delivery; so
   </section>
 }
 
-export function Drafts({ memory = [], action }: { memory?: MemoryProposal[]; action?: (runId: string) => ReactNode }) {
+export function useDrafts() {
   const [items, setItems] = useState<RequestResult<'inbox.drafts'>>()
   const [failed, setFailed] = useState(false)
   useEffect(() => {
     const api = window.flow
-    if (!api) { setItems([]); return }
+    if (!api) return
     let current = 0
     function refresh() {
       const request = ++current
@@ -56,6 +49,10 @@ export function Drafts({ memory = [], action }: { memory?: MemoryProposal[]; act
     refresh()
     return () => { current++; stop() }
   }, [])
+  return { items, failed }
+}
+
+export function Drafts({ items, failed, memory }: ReturnType<typeof useDrafts> & { memory: MemoryProposal[] }) {
   if (failed) return <p className="inbox-notice" role="alert">Не удалось загрузить черновики.</p>
   if (!items) return <p className="inbox-notice">Загружаем…</p>
   if (!items.length && !memory.length) return <div className="empty">
@@ -66,6 +63,5 @@ export function Drafts({ memory = [], action }: { memory?: MemoryProposal[]; act
     <h3>Черновик MR · {'key' in proposal.scope && proposal.scope.key}</h3>
     <code>.flow/memory.md</code><p>+ {proposal.text}</p><Chip>Не отправлен</Chip>
   </article>)}{items.map(({ result, runId }) =>
-    <section key={runId}><DeliveryResult result={result} source={runId} runId={runId} />
-      {action?.(runId)}</section>)}</div>
+    <DeliveryResult key={runId} result={result} runId={runId} />)}</div>
 }

@@ -130,7 +130,7 @@ export function App() {
           {(route === inbox || route === drafts || route === inboxHistory) &&
             <Inbox key={route === drafts ? 'drafts' : params.get('item') ?? 'all'} itemId={params.get('item') ?? undefined} tab={route === drafts ? 'drafts' : route === inboxHistory ? 'history' : 'pending'}
               data={decisions} replay={account.account?.mode === 'replay'} />}
-          {route.id === 'processes/schedule' && <Suspense fallback={<p>Открываем расписание…</p>}><Schedule /></Suspense>}
+          {route.id === 'processes/schedule' && <Suspense fallback={<p>Открываем расписание…</p>}><Schedule live={account.account?.mode === 'live'} /></Suspense>}
           {route.id === 'watches' && <Suspense fallback={<p>Открываем наблюдения…</p>}>
             <Watches live={account.account?.mode === 'live'} key={generation} data={decisions.watches} selected={params.get('id')} />
           </Suspense>}

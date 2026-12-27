@@ -55,14 +55,14 @@ export function WorkflowShelf({ live = false }: { live?: boolean }) {
     <div className="workflow-toolbar">
       <div><h2>Мои процессы</h2><p>Настройте шаги и проверьте результат перед запуском.</p></div>
       <div className="workflow-actions">
-        <Button aria-expanded={rules} onClick={() => toggleRules(!rules)}>Правила событий</Button>
+        {!live && <Button aria-expanded={rules} onClick={() => toggleRules(!rules)}>Правила событий</Button>}
         {live && navigator.platform.startsWith('Mac') && !items.some(item => item.id === dailyMailId) &&
           <Button variant="tonal" disabled={creating} onClick={() => void create('apple-mail')}>Добавить сводку почты</Button>}
         {!live && <Button variant="primary" onClick={() => void create('summary')} disabled={creating}>
           <Science size={20} />{creating ? 'Создаём…' : 'Создать сводку'}</Button>}
       </div>
     </div>
-    {rules && <Rules workflows={items.filter(item => item.id !== dailyMailId)} live={live} />}
+    {rules && !live && <Rules workflows={items.filter(item => item.id !== dailyMailId)} />}
     {failed && <p role="alert">Не удалось обновить каталог. <Button onClick={() => setAttempt(a => a + 1)}>Повторить</Button></p>}
     <div className="workflow-cards">
       {items.map(item => <Card key={item.id}>
@@ -70,7 +70,7 @@ export function WorkflowShelf({ live = false }: { live?: boolean }) {
           (items.some(other => other.id !== item.id && other.name === item.name) ? ' · ' + item.id : '')}>
           <span className="workflow-symbol"><Spline size={24} /></span>
           <span><strong>{item.name}</strong><small>{item.id === dailyMailId ? mailSource + ' · 09:00 МСК' :
-            item.id === 'sentry-fix' ? live ? 'Встроенный процесс' : 'PAY-241 · Шаблон' : item.id}</small></span>
+            item.id === 'sentry-fix' ? 'PAY-241 · Шаблон' : item.id}</small></span>
           <Chip>{item.state === 'invalid' ? 'Проверить файл' :
             item.state === 'unavailable' ? item.blocked === 'rights' ? 'Нужно подтвердить' : 'Недоступен' : item.state === 'loading' ? 'Загрузка…' :
             item.draft ? item.state === 'active' ? 'Активен · Правки' : 'Черновик' :

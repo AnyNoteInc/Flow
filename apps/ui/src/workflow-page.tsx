@@ -60,7 +60,7 @@ export function WorkflowPage({ id, run,scope, live = false }: Props) {
   const mail = graph && isDailyMail(graph)
   const exchange = mail && isExchangeMail(graph)
   const testable = !!record && !record.damagedDraft && record.applied?.status !== 'archived'
-  const retired = !!graph && usesRemovedSteps(graph)
+  const retired = !!graph && usesRemovedSteps(graph, live)
   const editable = testable && !mail && !retired
   useEffect(() => {
     const api = window.flow
@@ -114,8 +114,8 @@ export function WorkflowPage({ id, run,scope, live = false }: Props) {
     setBusy(true)
     try {
       if (typeof change === 'number') {
-        if (usesRemovedSteps((await api.workflows.version({ id, revision: change })).graph)) {
-          setMessage('В этой версии есть шаги каналов связи. Её можно посмотреть, но нельзя восстановить.')
+        if (usesRemovedSteps((await api.workflows.version({ id, revision: change })).graph, live)) {
+          setMessage('В этой версии есть шаги, которых в «Потоке» больше нет. Её можно посмотреть, но нельзя восстановить.')
           return
         }
         await api.workflows.restore({ id, revision: change, expected, damagedDraft: record.damagedDraft })
@@ -178,16 +178,16 @@ export function WorkflowPage({ id, run,scope, live = false }: Props) {
       {mail && live && testable && !record.conflict && <p>Смена источника создаёт черновик. Для перехода протестируйте его
         и подтвердите публикацию во <a href="#/inbox">«Входящих»</a>.</p>}
       {retired && record && <div className="workflow-external">
-        <p>Этот процесс работал с каналами связи. Их в «Потоке» больше нет, поэтому он не запускается.</p>
+        <p>Этот процесс работал с {live ? 'каналами связи или с подключениями к Sentry, Jira и GitLab' : 'каналами связи'}. Их в «Потоке» больше нет, поэтому он не запускается.</p>
         {testable && !record.conflict && record.deployment !== 'applying' && <>
-          <p>Можно убрать шаги связи и проверить черновик заново или отправить процесс в архив.</p>
-          <Button variant="tonal" disabled={busy} onClick={() => void save(withoutRemovedSteps(graph))}>Убрать шаги связи</Button>
+          <p>Можно убрать такие шаги и проверить черновик заново или отправить процесс в архив.{graph.trigger.kind === 'event' && ' Запуск по событию станет ручным.'}</p>
+          <Button variant="tonal" disabled={busy} onClick={() => void save(withoutRemovedSteps(graph, live))}>Убрать эти шаги</Button>
         </>}
       </div>}
       {template && detail && <p>Для этого прогона версия шаблона не записана. Показана текущая схема.
         Статусы относятся к выполненным шагам. <a href={'#/processes?run=' + detail.id}>Открыть шаги прогона</a></p>}
       {trigger && record?.draft && editable && !dirty && !busy && <div className="workflow-external">
-        <TriggerForm key={record.draft.revision} draft={record.draft} initial={record.draft.graph.trigger}
+        <TriggerForm key={record.draft.revision} live={live} draft={record.draft} initial={record.draft.graph.trigger}
           saved={() => { showTrigger(false); reset() }} cancel={() => showTrigger(false)} />
       </div>}
       {external && external.status !== 'cancelled' && <section className="workflow-external" aria-live="polite">
@@ -201,7 +201,7 @@ export function WorkflowPage({ id, run,scope, live = false }: Props) {
           : external.status === 'invalid' ? 'Редактор вернул неподдерживаемую схему. Сохраните одну цепочку из исходных шагов.'
           : 'Изолированный редактор недоступен. Проверьте локальный движок и повторите попытку.'}</p>}
       </section>}
-      {record && <Deployment record={record} disabled={busy || dirty} />}
+      {record && <Deployment live={live} record={record} disabled={busy || dirty} />}
       {record?.conflict && <p role="alert">Изменён файл опубликованной версии. Новые запуски приостановлены.</p>}
       {record?.damagedDraft && <p role="alert">Черновик повреждён. Откройте «Версии», чтобы восстановить его.</p>}
       {message && <p role="alert">{message} <Button onClick={reset} disabled={busy}>Загрузить с диска</Button></p>}
@@ -218,7 +218,7 @@ export function WorkflowPage({ id, run,scope, live = false }: Props) {
       {record?.draft && testable && !retired && !helping && !busy && graph && record.deployment !== 'applying' && <WorkflowTest key={record.draft.revision + '-' + testRefresh} draft={record.draft} graph={graph}
         dirty={dirty} changed={tested} />}
       {record && !helping && !busy && <PublicationRequest record={record} report={report} dirty={dirty} />}
-      {tab === 'graph' && (graph || template ? <WorkflowSteps {...{ graph, template, run: detail, selected, pick }}
+      {tab === 'graph' && (graph || template ? <WorkflowSteps {...{ graph, template, run: detail, selected, pick, live }}
         edit={editable && !busy && !helping && external?.status !== 'changed' ? edit : undefined} /> : <p>Откройте «Версии», чтобы выбрать сохранённую схему.</p>)}
       {tab === 'history' && record && <Versions record={record} restore={rev => void save(rev)}
         disabled={dirty || busy || record.applied?.status === 'archived'} />}

@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import {
   browserTool, externalDescription, externalLimit, externalReadFailure, externalToolName, type ExternalDescription, type ExternalReadFailure,
-  gatewayFrame, internalTool, observabilityTool, toolLease, toolSubject,
+  gatewayFrame, internalTool, toolLease, toolSubject,
   toolImage, type GatewayAnswer, type GatewayFrame, type InternalTool, type McpCall, type McpEndpoint,
   type ToolDescription, type ToolPolicy, type ToolSubject,
 } from '@flow/shared';
@@ -102,9 +102,6 @@ function allowedFor(subject: Pick<ToolSubject, 'area' | 'runId' | 'role'>, name:
   // An agent in the browser gets the browser and nothing else: no memory either, since pages are untrusted.
   if (subject.area === 'browser') return 'deny';
   if (name === 'memory_search' || name === 'memory_propose') return subject.runId ? 'allow' : 'deny';
-  // Reads of the company's Grafana, Elasticsearch and Jaeger (S6-12): for chat and for steps of a run,
-  // not for observations or the assistant that builds workflows.
-  if (observabilityTool.safeParse(name).success) return subject.area === 'watch' || subject.role === 'assistant' ? 'deny' : 'allow';
   if (subject.area === 'watch') return name.startsWith('watch_') ? 'allow' : 'deny';
   if (name.startsWith('watch_') && !subject.runId) return 'deny';
   if (subject.role === 'chat') return 'allow';

@@ -3,7 +3,6 @@ import { Button, Card, Chip, Option, Select } from '@flow/design-system'
 import { sourceKind, type SourceExample, type WatchView } from '@flow/shared'
 import { MessagesSquare, Eye, GitBranch, Activity, CheckCircle2, SquarePen, Science, Clock } from './icons'
 import { actionLabels, watchCreators, watchDate, watchLabels, watchSources, type WatchData } from './watch-data'
-import { conditionLabel, useWatchConnections } from './company-watch-fields'
 import { WatchForm, scenarioFor } from './watch-form'
 import './watches.css'
 
@@ -18,14 +17,12 @@ export function Watches({ data, selected, live = false }: { live?: boolean; data
   const [result, show] = useState('')
   const focus = useRef<HTMLElement>(null)
   const { items, generation, cards } = data
-  const connections = useWatchConnections(live)
-  const connected = !live || !!connections?.length
   const ready = !data.loading
   useEffect(() => { if (ready && selected) focus.current?.scrollIntoView({ block: 'nearest' }) }, [ready, selected])
   const visible = items.filter(item => (!source || item.source === source) && (!creator || item.creator === creator) &&
     (!activeOnly || item.status === 'waiting'))
-  // An observation of a removed channel stays in the list, so its source stays in the filter (S8-03).
-  const sources = Object.entries(watchSources).filter(([key]) => sourceKind.safeParse(key).success || items.some(item => item.source === key))
+  // An observation of a removed source stays in the list, so its source stays in the filter (S8-03, S8-04).
+  const sources = Object.entries(watchSources).filter(([key]) => !live && sourceKind.safeParse(key).success || items.some(item => item.source === key))
   const count = items.filter(item => item.status === 'waiting').length
   async function act(item: WatchView, example?: SourceExample) {
     if (busy || !window.flow || generation === undefined) return
@@ -60,10 +57,10 @@ export function Watches({ data, selected, live = false }: { live?: boolean; data
         <Button variant={activeOnly ? 'tonal' : 'text'} aria-pressed={activeOnly} onClick={() => setActive(!activeOnly)}>
           Только активные · {count}</Button>
       </div>
-      <Button variant="primary" disabled={!connected} onClick={() => { edit('new'); fail(false); show('') }}><Eye size={19} />Новое наблюдение</Button>
+      <Button variant="primary" disabled={live} onClick={() => { edit('new'); fail(false); show('') }}><Eye size={19} />Новое наблюдение</Button>
     </header>
-    {live && connections?.length === 0 && <p>Новые наблюдения сейчас недоступны: «Поток» не подключён к Jira и GitLab.</p>}
-    {form && <WatchForm connections={live ? connections ?? [] : undefined} generation={generation} item={form === 'new' ? undefined : form} finish={saved => {
+    {live && <p>Новые наблюдения сейчас недоступны: «Поток» больше не подключается к Jira, GitLab и Sentry сам.</p>}
+    {form && <WatchForm generation={generation} item={form === 'new' ? undefined : form} finish={saved => {
       if (saved) {
         setSource(''); setCreator(''); setActive(false)
         show(form === 'new' ? 'Наблюдение создано.' : 'Изменения сохранены.')
@@ -77,27 +74,28 @@ export function Watches({ data, selected, live = false }: { live?: boolean; data
       <div><Eye size={32} /></div>
       <h2>{items.length ? 'Ничего не найдено' : 'Не пропустите ответ'}</h2>
       <p>{items.length ? 'Попробуйте изменить фильтры.' : 'Узнайте, когда закроют задачу, ответят в обсуждении или повторится ошибка. Результат появится во «Входящих».'}</p>
-      {items.length ? <Button onClick={() => { setSource(''); setCreator(''); setActive(false) }}>Сбросить фильтры</Button> :
-        <Button variant="tonal" disabled={!connected} onClick={() => edit('new')}>{live ? 'Новое наблюдение' : 'Следить за PAY-241'}</Button>}
+      {items.length ? <Button onClick={() => { setSource(''); setCreator(''); setActive(false) }}>Сбросить фильтры</Button> : !live &&
+        <Button variant="tonal" onClick={() => edit('new')}>Следить за PAY-241</Button>}
     </Card>}
     <div className="watch-list">
       {visible.map(item => {
         const Icon = labels[item.source]
         const active = item.status === 'waiting'
         const scenario = live ? undefined : scenarioFor(item)
-        const removed = item.project === 'messages'
-        const title = removed ? 'Беседа' : item.target
+        const conversation = item.project === 'messages'
+        const title = conversation ? 'Беседа' : item.target
         const notice = cards.find(card => card.hit.watchId === item.id)
         return <article key={item.id} ref={selected === item.id ? focus : null} className="watch-row"
           aria-label={watchSources[item.source] + ' · ' + title} data-selected={selected === item.id} data-source={item.source}>
           <div className="watch-symbol"><Icon size={23} /></div>
           <div className="watch-main">
             <header>
-              <span>{watchSources[item.source]}{!removed && ' · ' + item.project}</span><span>Автор · {watchCreators[item.creator]}</span>
+              <span>{watchSources[item.source]}{!conversation && ' · ' + item.project}</span><span>Автор · {watchCreators[item.creator]}</span>
               <Chip data-watch={active ? item.error ?? 'waiting' : item.status}>{watchLabels[active ? item.error ?? 'waiting' : item.status]}</Chip>
             </header>
-            <h2>{title} <span>·</span> {scenario?.label ?? (live && !removed ? conditionLabel(item.condition) : 'Новый ответ')}</h2>
-            {removed && <p>Каналов связи в «Потоке» больше нет, поэтому наблюдение снято.</p>}
+            <h2>{title}{(!live || conversation) && <> <span>·</span> {scenario?.label ?? 'Новый ответ'}</>}</h2>
+            {conversation ? <p>Каналов связи в «Потоке» больше нет, поэтому наблюдение снято.</p> :
+              live && <p>Подключения к {watchSources[item.source]} в «Потоке» больше нет, поэтому наблюдение снято.</p>}
             {item.condition.author && <p>Автор ответа · {item.condition.author}</p>}
             {item.condition.contains && <p>В тексте «{item.condition.contains}»</p>}
             {item.condition.meaning && <p>Проверка Codex · {item.condition.meaning}</p>}
@@ -117,7 +115,7 @@ export function Watches({ data, selected, live = false }: { live?: boolean; data
             </footer>
           </div>
           {active && <div className="watch-actions">
-            {item.creator !== 'process' && <Button variant="text" disabled={busy || !(live ? connected : scenario)} onClick={() => {
+            {item.creator !== 'process' && <Button variant="text" disabled={busy || !scenario} onClick={() => {
               edit(item); fail(false); show('')
             }}><SquarePen size={17} />Изменить</Button>}
             <Button disabled={busy} onClick={() => void act(item)}>{item.creator === 'process' ? 'Снять и остановить прогон' : 'Снять'}</Button>

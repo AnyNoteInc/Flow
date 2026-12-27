@@ -33,7 +33,7 @@ async function boot() {
     catalog.files.write(graph, false, null);
   }
   commands = commandReview(db, catalog, vi.fn(), vi.fn());
-  router = eventRouting({ db, live: false, commands, catalog, redactor, queue: { enqueue: db.runs.enqueue },
+  router = eventRouting({ db, commands, catalog, redactor, queue: { enqueue: db.runs.enqueue },
     deploy: { state: () => 'ready', enqueue: (workflow, version, input, priority, origin) =>
       db.runs.enqueue(workflow, input!, priority, version, origin) },
     notify: vi.fn(), observe: observed, builtinReady: () => available });

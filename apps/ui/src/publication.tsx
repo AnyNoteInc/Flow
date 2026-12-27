@@ -109,7 +109,7 @@ export function Publication({ item, onResult }: { item: PublicationCard; onResul
 }
 
 
-export function Deployment({ record, disabled }: { record: WorkflowRecord; disabled: boolean }) {
+export function Deployment({ record, disabled, live }: { record: WorkflowRecord; disabled: boolean; live: boolean }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
   const { applied, published, deployment } = record
@@ -136,7 +136,7 @@ export function Deployment({ record, disabled }: { record: WorkflowRecord; disab
       deployment === 'failed' ? <>
         <p role="alert">Не удалось применить решение в n8n. Повторите после завершения активных прогонов.</p>
         <Button onClick={() => void act('retry')} disabled={busy || disabled}>Повторить применение</Button>
-      </> : deployment === 'blocked' && published && usesRemovedSteps(published.graph) ? <Chip>Не запускается</Chip> : deployment === 'blocked' ? <>
+      </> : deployment === 'blocked' && published && usesRemovedSteps(published.graph, live) ? <Chip>Не запускается</Chip> : deployment === 'blocked' ? <>
         <p role="alert">{blockTexts[record.blocked ?? 'decision']}</p>
         {record.blocked === 'rights' && published && <Button variant="primary" disabled={busy || disabled}
           onClick={() => void act('renew')}>Подтвердить ещё раз</Button>}

@@ -17,7 +17,7 @@ beforeEach(() => {
   }
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
-const store = { retired: () => [...rows], retire: (name: string) => { rows = rows.filter(row => row.name !== name); } };
+const store = { list: () => [...rows], remove: (name: string) => { rows = rows.filter(row => row.name !== name); } };
 
 it('takes the secrets, the rows and the sessions of the removed connections, whether or not a secret is still there', async () => {
   const secrets = new Map([['company.phone.apiHash', 'x'], ['telegram-db.phone', 'x'], ['company.gitlab.token', 'x'], ['company.work-mail.token', 'x']]);
@@ -41,5 +41,16 @@ it('keeps the row of a connection whose secret a locked keychain did not give up
   expect(rows).toEqual([{ name: 'phone', kind: 'telegram' }]);
   locked = false;
   expect(await clearRetiredConnections({ home, store, vault })).toBe(0);
+  expect(rows).toEqual([]);
+});
+
+it('clears every slot a connection of each kind could have, and asks the keychain nothing without such rows', async () => {
+  rows = [['exchange', 'mail'], ['sentry', 'errors'], ['gitlab', 'code'], ['jira', 'tasks'], ['grafana', 'boards'], ['elasticsearch', 'logs'], ['jaeger', 'traces'], ['telegram', 'phone']]
+    .map(([kind, name]) => ({ kind: kind as RetiredKind, name: name! }));
+  const vault = { remove: vi.fn(async (name: string) => !!name) };
+  expect(await clearRetiredConnections({ home, store, vault })).toBe(0);
+  expect(vault.remove.mock.calls.map(([name]) => name)).toEqual(['company.mail.password', 'company.errors.token', 'company.code.token',
+    'company.tasks.token', 'company.tasks.password', 'company.boards.token', 'company.logs.key', 'company.logs.password', 'company.traces.token',
+    'company.phone.apiHash', 'telegram-db.phone']);
   expect(rows).toEqual([]);
 });

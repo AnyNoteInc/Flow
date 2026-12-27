@@ -3,13 +3,13 @@ import { join } from 'node:path';
 import { EngineTimeout, confirmLabStep, draftSeconds, executeDraft, withLab, type N8nApi, type PerformStep, type Runtime } from '@flow/engine';
 import type { Storage } from '@flow/db';
 import {
-  dailyMailId, isDailyMail, mailSource, usesRemovedSteps, type Presets, type SourceKind, sameRevision, workflowTestReport, type WorkflowTestInput, type WorkflowTestResult,
-  type WorkflowTestStep, type WorkflowTestTarget, type VersionedWorkflow, type WorkflowDocument, type WorkflowValidation, type ServiceConnection,
+  dailyMailId, isDailyMail, mailSource, type Presets, type SourceKind, sameRevision, workflowTestReport, type WorkflowTestInput, type WorkflowTestResult,
+  type WorkflowTestStep, type WorkflowTestTarget, type VersionedWorkflow, type WorkflowDocument, type WorkflowValidation,
 } from '@flow/shared';
 import { testedProfiles, expectedNode, localSummary, summaryFixture, TestFailure, type GraphAgent } from './summary';
 import type { RoleBindings } from './role-bindings';
-import { companySummary } from './company-summary';
-import { dailyMailFixture, dailyMailPreview, substituteData, substituteValidation } from './substitute';
+import { graphSteps } from './graph-steps';
+import { dailyMailFixture, dailyMailPreview, substituteData, substituteFixture, substituteValidation } from './substitute';
 import type { WorkflowCatalog } from './workflow-catalog';
 
 interface Options {
@@ -25,26 +25,24 @@ interface Options {
   timeout?: number;
   /** S6-17.3c: outside the test profile a test runs on data built from the process (substitute.ts), never on the training fixture. */
   live: boolean;
-  connection?: Connection;
   /** S8-11: each block as the check reaches and leaves it. */
   progress?: (step: WorkflowTestStep) => void;
 }
-type Connection = (name: string) => ServiceConnection | undefined;
 
 /** The live executor on substitute data, reporting in the shape of a test report. */
-function substituteSummary(document: VersionedWorkflow, agent: GraphAgent, connection: Connection, presets?: Presets) {
-  const steps = companySummary({ agent, ...substituteData(document.graph), connection, ...(presets && { presets }) });
+function substituteSummary(document: VersionedWorkflow, agent: GraphAgent, presets?: Presets) {
+  const steps = graphSteps({ agent, ...substituteData(document.graph), ...(presets && { presets }) });
   return {
     apply: steps.apply,
     result() {
-      const { summary, channel, events } = steps.result();
+      const { summary, channel } = steps.result();
       if (!summary) throw new TestFailure('unexpectedStep');
-      return { summary, ...(channel && { channel }), events, sent: 0 as const };
+      return { summary, ...(channel && { channel }), events: 0, sent: 0 as const };
     },
   };
 }
 
-export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, agent: GraphAgent, signal: AbortSignal, presets?: Presets, live?: Connection,
+export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, agent: GraphAgent, signal: AbortSignal, presets?: Presets, live = false,
   progress?: Options['progress']) {
   const steps: string[] = [];
   let execution: string | undefined;
@@ -53,7 +51,7 @@ export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, 
   let failure: TestFailure | undefined;
   const mail = isDailyMail(document.graph);
   if (document.graph.id === dailyMailId && !mail) throw new TestFailure('forbidden');
-  const summary = live ? substituteSummary(document, agent, live, presets) : localSummary(agent, undefined, presets);
+  const summary = live ? substituteSummary(document, agent, presets) : localSummary(agent, undefined, presets);
   // A team approval waits for a person on the server. The test on recorded data has no
   // team inbox: the lab graph leaves the approval out and the plan records it as passed.
   const passApprovals = () => {
@@ -109,12 +107,12 @@ export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, 
 
 export function workflowTests(options: Options) {
   const { history, catalog } = options;
-  const live = options.live ? options.connection ?? (() => undefined) : undefined;
-  const fixtures = live ? substituteValidation(live) : summaryFixture(options.transcript);
+  const { live } = options;
+  const fixtures = live ? { validate: substituteValidation, fixture: substituteFixture } : summaryFixture(options.transcript);
   let pending: { id: string; controller: AbortController; result: Promise<WorkflowTestResult> } | undefined;
   let closed = false;
   function validate(graph: WorkflowDocument): WorkflowValidation {
-    if (usesRemovedSteps(graph)) return { ok: false, reason: 'removed' };
+    if (catalog.removed(graph)) return { ok: false, reason: 'removed' };
     if (closed || graph.nodes.some(node => (node.type === 'collect' || node.type === 'wait') &&
         options.available?.(node.parameters.source) === false)) return { ok: false, reason: 'unavailable' };
     return fixtures.validate(graph);

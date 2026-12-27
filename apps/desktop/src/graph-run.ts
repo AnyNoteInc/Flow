@@ -1,19 +1,16 @@
 import type { ReplyWaits } from './reply-wait';
 import type { StepReport } from '@flow/db';
 import type { RunOptions, StepContext } from '@flow/engine';
-import { dailyMailId, graphOperation, isDailyMail, mailSource, usesRemovedSteps, type GraphNode, type Presets, type ReplyOutcome, type RoutedEvent, type RunStep, type ServiceConnection, type SourceKind, type RunSummary, type VersionedWorkflow } from '@flow/shared';
+import { dailyMailId, graphOperation, isDailyMail, mailSource, type GraphNode, type Presets, type ReplyOutcome, type RunStep, type SourceKind, type RunSummary, type VersionedWorkflow } from '@flow/shared';
 import type { dailyMail } from './daily-mail';
 import type { RoleBindings } from './role-bindings';
 import type { WorkflowCatalog } from './workflow-catalog';
 import { expectedNode, localSummary, type GraphAgent } from './summary';
-import { companySummary } from './company-summary';
+import { graphSteps } from './graph-steps';
 import type { BrowserSteps } from './browser-step';
 
-/** S6-17.3b: what the steps outside the test profile read. */
+/** What the steps outside the test profile read, and where their result goes. */
 export interface LiveData {
-  recent: (source: SourceKind, project: string, since: number) => RoutedEvent[];
-  connection: (name: string) => ServiceConnection | undefined;
-  comment: (run: RunSummary, body: string) => string | undefined;
   mail?: ReturnType<typeof dailyMail>;
   /** Offers the result of a run to the memory of its process and says what became of it (S8-11). */
   note: (run: RunSummary, plan: VersionedWorkflow, report: string) => string;
@@ -38,12 +35,12 @@ export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgen
       if (!live?.mail || !isDailyMail(plan.graph)) throw new Error('Mail unavailable');
       return { plan, summary: live.mail.forRun(run) };
     }
-    if (usesRemovedSteps(plan.graph)) throw new Error('Removed steps');
+    if (!catalog || catalog.removed(plan.graph)) throw new Error('Removed steps');
     if (mailSource(plan.graph)) {
       if (!live?.mail) throw new Error('Mail unavailable');
       // S8-11: the agents of a process with letters run without the job of the run: no tools, no memory, no role files.
       const preset = profiles(run.id);
-      return { plan, summary: companySummary({ agent: (task, signal) => agent(task, signal), run, recent: () => [], connection: () => undefined,
+      return { plan, summary: graphSteps({ agent: (task, signal) => agent(task, signal), run,
         letters: live.mail.letters(run), note: report => live.note(run, plan, report), ...(preset && { presets: preset }) }) };
     }
     const target = bindings?.forGraph(agent, plan.graph) ?? agent;
@@ -52,8 +49,8 @@ export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgen
     const step: GraphAgent = (task, signal) =>
       target(task, signal, { runId: run.id, workflowId: run.workflowId, memory: plan.graph.memory !== false, ...(context.browsed && { external: true }) });
     const context: Context = { plan, summary: live
-      ? companySummary({ agent: step, run, recent: live.recent, connection: live.connection, comment: body => live.comment(run, body),
-        note: report => live.note(run, plan, report), ...(preset && { presets: preset }), ...(atStart && { atStart }), ...(message && { message }) })
+      ? graphSteps({ agent: step, run, note: report => live.note(run, plan, report), ...(preset && { presets: preset }),
+        ...(atStart && { atStart }), ...(message && { message }) })
       : localSummary(step, message, preset, atStart) };
     return context;
   }

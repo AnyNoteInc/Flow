@@ -1,11 +1,10 @@
 import { z } from 'zod';
 import { credentialLiteral } from './sensitive.ts';
-import { serviceCheck } from './services.ts';
 import { agentRoles } from './preferences.ts';
 import { externalServerName } from './tools.ts';
-import { editableWorkflowId, referenceName, workflowKey } from './workflows.ts';
+import { editableWorkflowId, workflowKey } from './workflows.ts';
 
-// S7-12: who uses a role, a skill, an MCP server or a connection. Only ids and names leave the core:
+// S7-12: who uses a role, a skill or an MCP server. Only ids and names leave the core:
 // never a prompt, a path, an address or a secret.
 const usageName = z.string().min(1).max(100).refine(value => value === value.trim() && !/[\p{Cc}]/u.test(value) &&
   !value.includes('://') && !credentialLiteral(value));
@@ -24,7 +23,5 @@ export const extensionUsage = z.strictObject({
   /** Skills loaded in Codex (live) or listed by the training profiles (replay). */
   skills: z.array(z.strictObject({ name: workflowKey, users })).max(64),
   servers: z.array(z.strictObject({ name: externalServerName, users })).max(64),
-  /** `lastCheck` lives in the core's memory only: after a restart a connection is «Не проверялось». */
-  connections: z.array(z.strictObject({ name: referenceName, users, lastCheck: serviceCheck.optional() })).max(64),
 });
 export type ExtensionUsage = z.infer<typeof extensionUsage>;

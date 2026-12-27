@@ -1,5 +1,5 @@
 import { Button, Card, Chip, Field, Option, Select } from '@flow/design-system'
-import { closedAgentText, connectSteps, jiraChannel, mailSource, resultPlace, stepCatalog, type GraphNode, type RunDetail, type TemplateTopology, type WorkflowDocument } from '@flow/shared'
+import { closedAgentText, connectSteps, mailSource, resultPlace, stepCatalog, type GraphNode, type RunDetail, type TemplateTopology, type WorkflowDocument } from '@flow/shared'
 import { ArrowUp, Bot, Clock, Compass, ShieldCheck, Trash2 } from './icons'
 import { roleNames } from './setting-groups'
 import { WorkflowCanvas } from './workflow-canvas'
@@ -11,9 +11,10 @@ type Props = {
   selected: string
   pick: (id: string) => void
   edit?: (graph: WorkflowDocument) => void
+  live?: boolean
 }
 
-export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Props) {
+export function WorkflowSteps({ graph, template, run, selected, pick, edit, live = false }: Props) {
   const nodes = graph?.nodes ?? []
   const index = nodes.findIndex(node => node.id === selected)
   const step = nodes[index]
@@ -133,8 +134,7 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
             </Select></label> :
             <label>Канал<Field readOnly={!edit} value={step.parameters.channel}
               onChange={event => update({ ...step, parameters: { ...step.parameters, channel: event.target.value } })} /></label>}
-          <p>{resultPlace.safeParse(step.parameters.channel).success ? stepCatalog.draft.does + ' ' + stepCatalog.draft.asks : step.parameters.channel === jiraChannel ? 'Если процесс запустило событие задачи Jira, во «Входящих» появится комментарий к ней. Отправка требует отдельного решения.' :
-            'Сообщение останется в черновиках. Отправка требует отдельного решения. Канал jira готовит комментарий к задаче Jira, с которой начался процесс.'}</p>
+          <p>{resultPlace.safeParse(step.parameters.channel).success ? stepCatalog.draft.does + ' ' + stepCatalog.draft.asks : 'Сообщение останется в черновиках. «Поток» его не отправляет.'}</p>
         </>}
         {step.type === 'browser' && <>
           <label>Адрес<Field type="url" value={step.parameters.url} maxLength={2048} readOnly={!edit} placeholder="https://portal.example.ru/"
@@ -180,7 +180,7 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
           onClick={browse}><Compass size={18} />Добавить шаг «Браузер»</Button>}
         {edit && graph.deployment === 'team' && step.type === 'agent' && <Button variant="tonal"
           disabled={nodes.length >= 24 || nodes[index + 1]?.type === 'approval'} onClick={approve}><ShieldCheck size={18} />Добавить одобрение</Button>}
-        {edit && !letters && !waiting && nodes.at(-1)?.type === 'draft' && <Button variant="tonal"
+        {edit && !live && !letters && !waiting && nodes.at(-1)?.type === 'draft' && <Button variant="tonal"
           disabled={nodes.length >= 24 || nodes.some(node => node.id === 'response' || node.name === 'Ожидание ответа')}
           onClick={() => insert(true)}><Clock size={18} />Добавить ожидание ответа</Button>}
       </> : <p>Выберите шаг на схеме.</p>}

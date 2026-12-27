@@ -60,6 +60,9 @@ export function policyKey(row: z.infer<typeof external>) {
   return JSON.stringify([row.origin, row.endpoint, row.role, row.name]);
 }
 const timed = z.strictObject({ workflowId: editableWorkflowId, enabled: z.boolean(), trigger: scheduleTrigger });
+// Reads of the Grafana, Elasticsearch and Jaeger connections. A file written before S8-04 may name them: they are left out.
+const removedTools = new Set(['metrics_dashboards', 'metrics_query', 'logs_search', 'traces_search', 'trace_get']);
+const overrides = z.preprocess(rows => Array.isArray(rows) ? rows.filter(row => !removedTools.has(row?.name)) : rows, z.array(override).max(250));
 function unique(items: { name: string; role: string }[]) {
   return new Set(items.map(row => row.role + ':' + row.name)).size === items.length;
 }
@@ -72,7 +75,7 @@ export const portableCollections = z.strictObject({
   connections: z.record(sourceKind, connection).refine(items => sourceKind.options.every(source =>
     !items[source].reference || items[source].reference === '${secret:' + source + '}')),
   permissions: z.strictObject({
-    browser: z.enum(['ask', 'deny']), tools: z.array(override).max(250).refine(unique),
+    browser: z.enum(['ask', 'deny']), tools: overrides.refine(unique),
     external: z.array(external).max(1024).refine(rows => new Set(rows.map(policyKey)).size === rows.length),
   }),
   rules: z.array(portableRule).max(100).refine(items => new Set(items.map(row => row.id)).size === items.length),

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
-import { connectSteps, copyGraph, dailyMailGraph, summaryGraph, workflowDocument, type ServiceCheck, type WorkflowDocument } from '@flow/shared';
-import { connectionChecks, extensionUsageOf, loadedSkillNames, type UsageSources } from './extension-usage';
+import { connectSteps, copyGraph, dailyMailGraph, summaryGraph, workflowDocument, type WorkflowDocument } from '@flow/shared';
+import { extensionUsageOf, loadedSkillNames, type UsageSources } from './extension-usage';
 
 const summary = summaryGraph('morning', 'billing-api', 'billing');
 function withReviewer(graph: WorkflowDocument): WorkflowDocument {
@@ -10,7 +10,6 @@ function withReviewer(graph: WorkflowDocument): WorkflowDocument {
   return workflowDocument.parse({ ...graph, nodes, connections: connectSteps(nodes) });
 }
 const reviewed = withReviewer(summaryGraph('reviewed', 'shop', 'billing'));
-const check: ServiceCheck = { name: 'sentry', result: 'ok', checkedAt: '2026-12-25T10:00:00.000+03:00' };
 
 function sources(patch: Partial<UsageSources> = {}): UsageSources {
   return {
@@ -32,13 +31,11 @@ function sources(patch: Partial<UsageSources> = {}): UsageSources {
       { origin: { kind: 'user' }, name: 'search', roles: ['chat'], projects: [], workflows: [] },
     ],
     chat: [],
-    connections: () => ['sentry', 'jira'],
-    checks: new Map([['sentry', check]]),
     ...patch,
   };
 }
 
-it('finds the workflows, repositories and profiles of each role, skill, server and connection', () => {
+it('finds the workflows, repositories and profiles of each role, skill and server', () => {
   const usage = extensionUsageOf(sources());
   const users = <T extends { users: unknown[] }>(items: T[], pick: (item: T) => boolean) => items.find(pick)?.users;
   expect(users(usage.roles, item => item.role === 'analyst')).toEqual([
@@ -61,13 +58,6 @@ it('finds the workflows, repositories and profiles of each role, skill, server a
   // In the training build a step gets a server only through its role's profile: no analyst profile names wiki.
   expect(users(usage.servers, item => item.name === 'wiki')).toEqual([]);
   expect(users(usage.servers, item => item.name === 'search')).toEqual([]);
-  expect(usage.connections).toEqual([
-    { name: 'sentry', lastCheck: check, users: [
-      { kind: 'workflow', id: 'morning', name: 'Утренняя сводка', state: 'published' },
-      { kind: 'workflow', id: 'reviewed', name: 'Утренняя сводка', state: 'published' },
-    ] },
-    { name: 'jira', users: [] },
-  ]);
   // Only ids and names: no prompt, path or address of a graph or a server.
   const text = JSON.stringify(usage);
   for (const leak of ['Сгруппируй', 'Проверь', 'billing-api', '://', '/', 'SKILL']) expect(text).not.toContain(leak);
@@ -110,21 +100,4 @@ it('gives a step a server only through the confirmed profile of its project', ()
   // A name that turns into a key after a tab becomes a space is dropped, not the whole answer.
   const odd = extensionUsageOf(sources({ graphs: () => [{ id: 'morning', draft: null, published: { ...summary, name: '-----BEGIN\tPRIVATE KEY-----' } }] }));
   expect(odd.roles.find(item => item.role === 'analyst')?.users).toEqual([]);
-});
-
-it('keeps the last check in memory and forgets it when the connection changes', async () => {
-  let revision = 1;
-  const checks = connectionChecks(name => name === 'sentry' ? revision : undefined);
-  await checks.check('sentry', () => check);
-  expect(checks.results.get('sentry')).toEqual(check);
-  checks.forget('sentry');
-  expect(checks.results.has('sentry')).toBe(false);
-  // A check that overlapped a change describes the old settings: it is returned but not kept.
-  await checks.check('sentry', () => { revision++; return check; });
-  expect(checks.results.has('sentry')).toBe(false);
-  await checks.check('sentry', async () => { checks.forget('jira'); return check; });
-  expect(checks.results.has('sentry')).toBe(false);
-  // An unknown connection is not remembered.
-  await checks.check('gone', () => ({ ...check, name: 'gone' }));
-  expect(checks.results.has('gone')).toBe(false);
 });

@@ -5,7 +5,7 @@ import {
   computerMailAnswer, defaultPresets, mailSource, readsMailbox, sameRevision,
   type ComputerMailAnswer, type ComputerMailTask, type ComputerUseStatus, type GraphNode, type PublicationCard, type RunSummary,
 } from '@flow/shared';
-import type { Letters } from './company-summary';
+import type { Letters } from './graph-steps';
 import { knownMail, proposeMailNotes } from './daily-mail-notes';
 import type { ExchangeMail } from './exchange-mail';
 import type { ProcessMemories } from './process-memory';

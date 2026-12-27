@@ -11,7 +11,6 @@ export const internalTool = z.enum([
   'execution_list', 'execution_get', 'execution_logs', 'workflow_run', 'execution_stop', 'execution_retry',
   'memory_search', 'memory_propose',
   'workflow_triggers', 'watch_create', 'watch_list', 'watch_get', 'watch_update', 'watch_cancel',
-  'metrics_dashboards', 'metrics_query', 'logs_search', 'traces_search', 'trace_get',
   ...browserTool.options, ...confirmTool.options,
 ]);
 export type InternalTool = z.infer<typeof internalTool>;

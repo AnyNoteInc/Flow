@@ -21,18 +21,18 @@ import { defaultPolicy, toolAuthority } from '@flow/mcp';
 import { lstat } from 'node:fs/promises';
 import { homedir, hostname } from 'node:os';
 import { basename, join, resolve } from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, powerMonitor, Notification, protocol, safeStorage, session, shell, Tray, utilityProcess } from 'electron';
-import { closedFolders, createConfigService, smokeHome } from '@flow/config';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, protocol, safeStorage, session, shell, Tray } from 'electron';
+import { createConfigService, smokeHome } from '@flow/config';
 import { supportArchive } from './support';
 import { localNetwork } from '@flow/integrations';
 import { createScreenLock } from '@flow/screen';
 import { createRedactor, createSessionLogger } from '@flow/logging';
 import { authorizeReplayDelivery } from '@flow/integrations';
 import { openStorage, type Storage } from '@flow/db';
-import { events, ipcFailure, observabilityConnection, releaseName, type EventChannel, type FlowEvents } from '@flow/shared';
+import { events, ipcFailure, releaseName, type EventChannel, type FlowEvents } from '@flow/shared';
 import { enrollApiKey } from './enroll';
 import { createProcesses } from './processes';
-import { companyFacts, processScope } from './repositories';
+import { processScope } from './repositories';
 import { startEngine } from './engine';
 import { startMcp } from './mcp';
 import { startAgent } from './agent';
@@ -43,10 +43,7 @@ import { testEncryption, testVault } from './test-vault';
 import { localFolderHandlers } from './local-folders';
 import { localBranchHandlers } from './local-branches';
 import { authorizedBrowserStep } from './agent-scope';
-import { companyConnections } from './company-connections';
-import { authorizeCompanyDelivery } from './company-delivery';
-import { companyQueries, type CompanyQueries } from './company-queries';
-import { companySources } from './company-sources';
+import { authorizeOldDelivery } from './delivery';
 import { clearRetiredConnections } from './retired-connections';
 import { requestChannels } from './channels';
 import { dispatch, type Handlers } from './gateway';
@@ -59,7 +56,7 @@ import { acquireProfile, finalize, protectQuit } from './lifecycle';
 import { isolateSession, isolateWindow } from './renderer-security';
 import { createBrowser } from './browser';
 import { browserTools } from './browser-tools';
-import { connectionChecks, extensionUsageOf, loadedSkillNames } from './extension-usage';
+import { extensionUsageOf, loadedSkillNames } from './extension-usage';
 
 declare const APP_BUILD: string;
 declare const QA_REPLAY: boolean;
@@ -137,8 +134,6 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
   let upkeep: ReturnType<typeof maintenance> | undefined;
   let activity: ReturnType<typeof activityService> | undefined;
   let pendingBackup: Promise<void> | undefined;
-  let company: ReturnType<typeof companySources> | undefined;
-  let queries: CompanyQueries | undefined;
   let updates: UpdateService | undefined;
 
   const replay = QA_REPLAY || (!app.isPackaged && process.env.FLOW_CODEX_MODE === 'replay');
@@ -303,7 +298,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     await updates?.close();
     await upkeep?.drain();
     await finalize([
-      [() => config.close(), () => processes?.browserSteps?.close(), () => browserAgent?.close(), () => browser.close(), () => pendingBackup, () => company?.close(), () => queries?.close(), () => processes?.close(), () => engine?.close(), () => agent?.close()],
+      [() => config.close(), () => processes?.browserSteps?.close(), () => browserAgent?.close(), () => browser.close(), () => pendingBackup, () => processes?.close(), () => engine?.close(), () => agent?.close()],
       [() => projects?.close(), async () => { await imports?.drain(); await vault.drain(); }, () => gateway?.close()],
       [() => activity?.close()],
       [() => logs.log('info', 'core.stop', 'Сеанс завершён')],
@@ -424,7 +419,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     } : undefined);
     const db = await openStorage(home, {
       mode: replay ? 'replay' : 'live',
-      authorizeDelivery: replay ? authorizeReplayDelivery : authorizeCompanyDelivery,
+      authorizeDelivery: replay ? authorizeReplayDelivery : authorizeOldDelivery,
       authorizeRestore: replay ? authorizeLocalRestore : undefined,
       migrationsFolder: join(__dirname, 'migrations'),
       nativeBinding: join(bindings, 'better_sqlite3.node'),
@@ -474,8 +469,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       current(subject) {
         if (shutdown.exiting() || !agent?.activeSubject(subject) || (subject.profileSlot && !bindingsForRoles?.live(subject))) return false;
         // S7-09: n8n waits while the core runs a browser step, so its run is waiting, not running.
-        // S7-13: the run of an interface check waits on its verify step and runs, with a tab of its own.
-        if (subject.area === 'browser' && subject.runId) return !!authorizedBrowserStep(db, subject) || !!processes?.checkSubject(subject);
+        if (subject.area === 'browser' && subject.runId) return !!authorizedBrowserStep(db, subject);
         if (subject.runId) {
           const run = db.runs.get(subject.runId);
           return !!run.version && run.status === 'running' && run.workflowId === subject.workflowId;
@@ -530,7 +524,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     agent = startAgent({ home, logs, publish, redactor, vault, config,
       watchSession: () => { servers?.cancel(); imports?.cancel(); processes?.watchSession(); }, noteMessage: activity?.message,
       conversations: { history: db.chats, projects, repo: () => replay && db.access.repo(localProject.id), targets: () => processes?.targets() ?? [],
-        ...(!replay && { kinds: ['personal', 'process', 'branch'] as const, facts: () => companyFacts(db) }),
+        ...(!replay && { kinds: ['personal', 'process', 'branch'] as const }),
         disconnect: () => processes?.closeSessionRuns(),
         workspace: () => db.getSettings('data').workspace ?? 'workspace',
         runTitle: id => { try { return db.runs.get(id).event.title; } catch { return undefined; } },
@@ -594,7 +588,6 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       home, browser: browser.agent, store: db.browser, owner: generation => agent?.owner(generation),
       vault: stepVault,
       runStep: subject => authorizedBrowserStep(db, subject),
-      runCheck: subject => processes?.checkSubject(subject),
       runSending: (run, card) => !!processes?.browserSteps?.sending(run, card),
       runCard: (run, card, kind, outcome) => processes?.browserSteps?.decided(run, card, kind, outcome),
       decided: (conversation, text, go) => { agent?.decided(conversation, { text, go }); },
@@ -607,32 +600,15 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         }[event] ?? 'Браузер агента', { source: 'mcp-gateway', ...(data && { data }) });
       },
     });
-    // S6-17.2: the connectors process of the company systems. The test profile reaches loopback only.
-    const connectors = (serviceName: string, mode: 'company' | 'queries') => () => utilityProcess.fork(join(__dirname, 'company-connectors.cjs'), [], {
-        serviceName, cwd: home, stdio: 'ignore',
-        env: { HOME: home, USERPROFILE: home, FLOW_CONNECTOR_MODE: mode, ...(isolated && { FLOW_CONNECTOR_LOOPBACK: '1' }),
-          ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
-      });
-    const polled = companySources({ db, vault: stepVault, logs, fork: connectors('Flow Company Connectors', 'company'),
-      status: (id, online) => publish('connector.status', { id, status: online ? 'online' : 'offline' }) });
-    company = polled;
-    // S6-17.6: Grafana, Elasticsearch and Jaeger for agents, in a process of its own.
-    queries = companyQueries({ db, vault: stepVault, logs, fork: connectors('Flow Company Queries', 'queries') });
-    const observed = queries;
-    // S8-03: the secrets of the channels leave the keychain once; the start does not wait for it.
-    void clearRetiredConnections({ home, store: db.companyConnections, vault: stepVault }).then(left => {
+    // S8-03, S8-04: the secrets of the removed connections leave the keychain once; the start does not wait for it.
+    void clearRetiredConnections({ home, store: db.retiredConnections, vault: stepVault }).then(left => {
       if (left) logs.log('warn', 'connections.retired', 'Не удалось удалить данные входа убранных подключений. Повторим при следующем запуске.', { data: { left } });
     }, () => logs.log('warn', 'connections.retired', 'Не удалось удалить файлы убранных подключений. Повторим при следующем запуске.'));
     // Chromium's NTLM and Kerberos allowlist. An empty list is no list to it: on Windows it then sends the person's
     // domain credentials to every host of the Local intranet zone. A name that never resolves stands for none.
     session.defaultSession.allowNTLMCredentialsForDomains('flow.invalid');
-    powerMonitor.on('suspend', polled.suspend);
-    powerMonitor.on('suspend', observed.stop);
-    powerMonitor.on('resume', polled.resume);
     processes = await createProcesses(db, logs, publish, redactor, home,
       (task, signal) => {
-        // S6-17.3d2: outside the test profile the core already scoped the task to the company repository.
-        if (!replay) return agent!.workflow({ ...task, closed: closedFolders(db.folders.list().map(folder => folder.path)) }, signal);
         if (!bindingsForRoles) throw new Error('Local roles unavailable');
         return bindingsForRoles.withRole(task.role, localProject.id, task.threadId, '', { workflow: 'sentry-fix', run: task.runId },
           binding => memories.execute(task.runId, task.role, context => agent!.workflow({ ...task, binding, context }, signal)));
@@ -644,7 +620,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         agent!.graphAgent(task, signal),
       () => engine?.testRuntime(), () => engine?.restartTestEngine(), agent.assist, agent.acceptedDraft, { ...agent, withScreen }, () => tools?.clear(), memories, bindingsForRoles,
       { vault: training ? memoryVault(['team-device'], redactor) : vault, version: app.getVersion(),
-        deviceName: hostname().replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 64) || 'Поток' }, polled, observed, browserAgent.tools,
+        deviceName: hostname().replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 64) || 'Поток' }, browserAgent.tools,
       // S7-09: the browser step's agent works without memory, with the browser tools of its run only, and outside every
       // repository: it reads untrusted pages, so nothing of the code is in its folder or input.
       { tools: browserAgent, vault: stepVault,
@@ -712,13 +688,6 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
           publish('settings.changed', { group, patch: db.getSettings(group) });
       },
     } });
-    // S7-12: the last check of each connection, in memory only.
-    const checks = connectionChecks(name => db.companyConnections.get(name)?.revision);
-    const connections = companyConnections({ store: db.companyConnections, vault: stepVault,
-      changed: (before, after) => {
-        checks.forget(before?.name, after?.name);
-        polled.changed(before, after); observed.changed(before, after); processes?.configureSources();
-      } });
     // S8-01: only an installed build looks for a new version, in a network session of its own.
     updates = updateService({
       version: app.getVersion(), build: APP_BUILD, folder: join(home, 'state/updates'),
@@ -747,12 +716,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       },
     });
     updates.start();
-    const handlers = { ...createHandlers(db, () => tools?.clear()), ...connections.handlers, ...folders.handlers, ...branches.handlers, ...browser.handlers, ...browserAgent.handlers, ...programs.handlers,
+    const handlers = { ...createHandlers(db, () => tools?.clear()), ...folders.handlers, ...branches.handlers, ...browser.handlers, ...browserAgent.handlers, ...programs.handlers,
       ...(!replay && { 'mcp.imports': importedServers(home, agent.owner, redactor.containsSecret) }),
-      'company.connections.check': (name: string) => checks.check(name, () => {
-        const connection = db.companyConnections.get(name)?.connection;
-        return observabilityConnection.safeParse(connection).success ? observed.check(name) : polled.check(name);
-      }),
       // S7-12: read only, in the live and the training build. Profiles exist in the training build only:
       // the live build shows the skills loaded in Codex and changes nothing of what Codex gets.
       'extensions.usage': ({ generation }: { generation: number }) => {
@@ -768,8 +733,6 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
           loadedSkills: () => loadedSkillNames(configReport().loaded),
           servers: () => { try { return registry?.scan(user).items.map(item => item.server) ?? []; } catch { return []; } },
           chat: replay ? [] : ['personal'],
-          connections: () => db.companyConnections.list().map(view => view.connection.name),
-          checks: checks.results,
         });
       }, ...transfer.handlers, ...upkeep.handlers, ...teams?.handlers, ...profiles?.handlers, ...imports?.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
     // Monotonic timers stop while a laptop sleeps: check hourly and run once

@@ -19,12 +19,11 @@ import { localFolderStore } from './local-folders.js';
 import { localBranchStore } from './local-branches.js';
 import { teamPackages } from './packages.js';
 import { teamCards } from './team-cards.js';
-import { issueCommentStore } from './issue-comments.js';
 import { teamSettingsStore } from './team-settings.js';
 import { confirmations } from './confirmations.js';
 import { repositoryStore } from './repositories.js';
 import { accessStore } from './access.js';
-import { companyConnectionStore } from './company-connections.js';
+import { retiredConnectionStore } from './retired-connections.js';
 import { toolPermissions } from './permissions.js';
 import { publicationStore } from './publications.js';
 import { graphHistory } from './graphs.js';
@@ -182,7 +181,7 @@ export async function openStorage(home: string, options: DatabaseOptions & {
       folders: localFolderStore(flow),
       branches: localBranchStore(flow, mode),
       packages: (owner: string) => teamPackages(flow, mode, owner),
-      issueComments: issueCommentStore(flow, mode), teamCards: teamCards(flow), team: teamSettingsStore(flow),
+      teamCards: teamCards(flow), team: teamSettingsStore(flow),
       confirmations: (owner: string, kind: Parameters<typeof confirmations>[3], context?: string) => confirmations(flow, mode, owner, kind, context),
       mail: mailReviews(flow, runs), memory: processMemoryStore(flow, mode), chats: conversationStore(flow, mode),
       watchRequests: watchProposals(flow, mode, () => publications.rights('watch')),
@@ -191,7 +190,7 @@ export async function openStorage(home: string, options: DatabaseOptions & {
       routing: routingStore(flow, mode, publications.rights),
       runs, inbox, deliveries, permissions, repos: repositoryStore(flow), access: accessStore(flow, permissions), publications, commands: commandStore(flow, mode, publications.rights), graphs: graphHistory(flow, mode),
       cursor, sentry: cursor('sentry'),
-      companyConnections: companyConnectionStore(flow),
+      retiredConnections: retiredConnectionStore(flow),
 
       backup: recovery.daily,
       restoreChoices: recovery.list, prepareRestore: recovery.prepare, verifyCopy: recovery.verifyCopy,

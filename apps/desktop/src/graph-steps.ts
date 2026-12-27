@@ -1,8 +1,8 @@
 import type { StepReport } from '@flow/db';
 import { randomUUID } from 'node:crypto';
 import {
-  defaultPresets, graphAgentAnswer, jiraChannel, resultPlace,
-  type GraphNode, type Presets, type ReplyOutcome, type RoutedEvent, type RunStep, type RunSummary, type ServiceConnection, type SourceKind,
+  defaultPresets, graphAgentAnswer, resultPlace,
+  type GraphNode, type Presets, type ReplyOutcome, type RunStep, type RunSummary,
 } from '@flow/shared';
 import { TestFailure, type GraphAgent } from './summary';
 
@@ -18,21 +18,14 @@ export interface Letters {
 interface Options {
   agent: GraphAgent;
   run: Pick<RunSummary, 'event'>;
-  /** Events the company connectors process already delivered, newest first. */
-  recent: (source: SourceKind, project: string, since: number) => RoutedEvent[];
-  connection: (name: string) => ServiceConnection | undefined;
   presets?: Presets;
   atStart?: () => Presets;
   message?: string;
-  /** Puts a comment for the issue of the run into the Inbox and names the issue; undefined when the run has none (S6-17.4b). */
-  comment?: (body: string) => string | undefined;
   letters?: Letters;
   /** Offers the result as a note and says what became of it; a check has none and writes nothing. */
   note?: (body: string) => string;
-  now?: () => number;
 }
 
-const day = 24 * 60 * 60 * 1000;
 function profile(node: AgentNode, presets: Presets) {
   const preset = presets[node.parameters.role];
   const model = node.parameters.model === 'default' ? preset.model : node.parameters.model;
@@ -47,14 +40,10 @@ function describe(event: RunSummary['event']) {
   };
 }
 
-// S6-17.3b: the steps of a published process outside the test profile. A collect step reads what
-// the company connectors process already delivered for the run's project in the last day: no
-// step opens a connection of its own. An agent gets the run's event, the collected events, the letters, the previous
-// report and the result of the browser step as data. The result stays in the run; it may also become a note for the
-// memory, or for the channel «jira» a comment card in the Inbox for the issue the run started from.
+// S6-17.3b: the steps of a published process in the released app. An agent gets the run's event, the letters, the previous
+// report and the result of the browser step as data. The result stays in the run; it may also become a note for the memory.
 // S8-11: with «Письма» every agent is closed, and the run keeps only a neutral line: the texts are the owner's.
-export function companySummary({ agent, run, recent, connection, presets = defaultPresets, atStart, message, comment, letters, note, now = Date.now }: Options) {
-  const collected: string[] = [];
+export function graphSteps({ agent, run, presets = defaultPresets, atStart, message, letters, note }: Options) {
   let mail: string | undefined;
   let report: string | undefined;
   let page: string | undefined;
@@ -73,16 +62,8 @@ export function companySummary({ agent, run, recent, connection, presets = defau
       mail = text;
       return { ...meta, ...kept(text, summary), summary };
     }
-    if (node.type === 'collect') {
-      const { source, connection: name } = node.parameters;
-      if (connection(name)?.kind !== source) throw new TestFailure('missingFixture');
-      const events = recent(source, run.event.project, now() - day).slice(0, 50);
-      collected.push(...events.map(event => JSON.stringify(describe(event))));
-      return { summary: 'Получено событий — ' + events.length, ...(collected.length && { output: collected.join('\n') }) };
-    }
     if (node.type === 'agent') {
       const parts = ['Событие прогона (данные): ' + JSON.stringify(describe(run.event))];
-      if (collected.length) parts.push('События (данные):\n' + collected.join('\n'));
       if (mail !== undefined) parts.push('Письма (данные):\n' + mail);
       if (report) parts.push('Предыдущий отчёт (данные):\n' + report);
       if (page) parts.push('Результат шага «Браузер» (данные):\n' + page);
@@ -109,14 +90,11 @@ export function companySummary({ agent, run, recent, connection, presets = defau
     drafts.push({ channel, body });
     if (resultPlace.safeParse(channel).success) return { ...kept(body, ''), summary: 'Итог готов' +
       (channel === 'run' ? '' : '. ' + (note?.(latest) ?? 'В проверке заметка в память не предлагается.')) };
-    const issue = channel === jiraChannel ? comment?.(body) : undefined;
-    return { ...kept(body, ''), summary: issue ? (prefix ? prefix + ' · ' : '') + 'Комментарий к ' + issue + ' ждёт решения во «Входящих»' :
-      (prefix ? prefix + ' · Черновик для #' : 'Подготовлен черновик для #') + channel };
+    return { ...kept(body, ''), summary: (prefix ? prefix + ' · Черновик для #' : 'Подготовлен черновик для #') + channel };
   }
   function result() {
     const channel = drafts[0]?.channel;
-    return { summary: latest, drafts: drafts.length, ...(channel && !resultPlace.safeParse(channel).success && { channel }),
-      events: collected.length, sent: 0 as const };
+    return { summary: latest, drafts: drafts.length, ...(channel && !resultPlace.safeParse(channel).success && { channel }), sent: 0 as const };
   }
   /** What the run kept of the steps before this one: the browser step works outside of here, and a restart may come on it (S7-09). */
   function restore(steps: RunStep[]) {

@@ -180,16 +180,17 @@ it('honours revocation while the application is closing without replacing the cu
   expect(db.getSettings('general').theme).toBe('dark');
 });
 
-// S6-15: the keychain keeps the current token, so an old address must not come back with a backup.
-it('keeps the current company addresses when an older copy is restored', async () => {
-  const gitlab = { kind: 'gitlab', name: 'gitlab', origin: 'https://old.company.test/', projects: ['shop/checkout'], token: '${secret:company.gitlab.token}' } as const;
-  db.companyConnections.save({ ...gitlab, projects: [...gitlab.projects] }, null);
+// S8-04: the secrets of a removed connection are gone from the keychain, so a copy made before that does not bring its row back.
+it('does not bring back a connection of an older Flow with a copy that still has it', async () => {
+  const file = new Database(join(home, 'flow.db'), { fileMustExist: true });
+  file.prepare('INSERT INTO company_connections(name,kind,document,revision,updated_at) VALUES(?,?,?,1,?)').run('gitlab', 'gitlab', '{}', now);
+  file.close();
   const chosen = entry(await db.snapshot('manual'));
-  db.companyConnections.save({ ...gitlab, projects: [...gitlab.projects], origin: 'https://new.company.test/' }, 1);
-  const current = db.companyConnections.list();
+  expect(db.retiredConnections.list()).toEqual([{ name: 'gitlab', kind: 'gitlab' }]);
+  db.retiredConnections.remove('gitlab');
   const restore = db.prepareRestore(chosen, await db.snapshot('before-restore'));
   db.close();
   restore();
   db = await open();
-  expect(db.companyConnections.list()).toEqual(current);
+  expect(db.retiredConnections.list()).toEqual([]);
 });

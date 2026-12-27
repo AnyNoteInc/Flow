@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { gitlabClient, mattermostDraft, recordedGitLab, type RecordedGitLab } from '@flow/integrations';
 import type { Storage } from '@flow/db';
 import type { RehearsalOptions, WorkResult } from '@flow/engine';
-import type { InboxItem } from '@flow/shared';
+import type { Delivery, DeliveryTarget, InboxItem, RunSummary } from '@flow/shared';
 
 /** The run still holds exactly the change that was approved. */
 export function approvedWork(proof: ReturnType<Storage['deliveries']['approved']>, work: WorkResult, branch: string, digest: string) {
@@ -12,6 +12,18 @@ export function approvedWork(proof: ReturnType<Storage['deliveries']['approved']
       content.report !== work.report || content.review !== work.review || !isDeepStrictEqual(content.proof, work.proof) ||
       !isDeepStrictEqual(content.verification, work.verification) || !isDeepStrictEqual(content.tests, work.tests) ||
       work.branch !== branch || target.branch !== branch) throw new Error('Reviewed changes differ');
+}
+
+/**
+ * S8-04: the released app delivers nothing any more, but it still shows what an older «Поток» delivered to a company GitLab.
+ * Every receipt is checked when it is read.
+ */
+export function authorizeOldDelivery(run: RunSummary, target: DeliveryTarget, receipt?: Delivery) {
+  if (run.workflowId !== 'sentry-fix' || !run.event.issue || target.branch !== 'flow/fix-' + run.id || target.channel)
+    throw new Error('Missing delivery authorization');
+  if (receipt && (receipt.mode !== 'live' || !isDeepStrictEqual(receipt.target, target) ||
+      (receipt.stage !== 'push' && !receipt.mr.url.endsWith('/' + target.repository + '/-/merge_requests/' + receipt.mr.iid))))
+    throw new Error('Invalid delivery receipt');
 }
 
 export function replayDelivery(db: Storage, checkEvidence: (item: InboxItem) => Promise<void>,

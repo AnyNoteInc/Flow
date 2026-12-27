@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Badge, Button, Card, Chip } from '@flow/design-system'
-import { CommentReview, ProposeComment, useCommentCards } from './comment-review'
 import { ToolApproval, useToolCards } from './tool-review'
 import { BrowserApproval, useBrowserCards } from './browser-review'
 import { ComputerApproval, useComputerCards } from './computer-cards'
@@ -17,7 +16,7 @@ import { binaryFiles, changedFiles, visible, testOutcome, type CommandCard, type
 import { Activity, ArrowRight, Check, CheckCircle2, CircleAlert, Clock, GitBranch, Inbox as InboxIcon, Logs,
   Monitor, SquarePen } from './icons'
 import { ConfigPanel } from './config'
-import { Drafts } from './delivery'
+import { Drafts, useDrafts } from './delivery'
 import { Sample } from './sample'
 import './inbox.css'
 
@@ -31,18 +30,17 @@ const runNames = {
 }
 const runLink = (runId: string) => '#/processes?run=' + encodeURIComponent(runId)
 
-// A comment Jira did not take stays with the person until it is sent or rejected.
-const undecided = ({ status }: { status: string }) => ['pending', 'applying', 'failed'].includes(status)
+const undecided = ({ status }: { status: string }) => ['pending', 'applying'].includes(status)
 export function useInbox() {
   const watches = useWatches()
   const tools = useToolCards(watches.generation)
   const browser = useBrowserCards(watches.generation)
   const programs = useComputerCards(watches.generation)
   const pushes = usePushCards(watches.generation)
-  const comments = useCommentCards(watches.generation)
   const mail = useMailCards(watches.generation)
   const notes = useMemoryCards(watches.generation)
   const team = useTeamCards()
+  const drafts = useDrafts()
   const [loadedFor, setGeneration] = useState<number>()
   const [items, setItems] = useState<(InboxItem | PublicationCard | CommandCard)[]>([])
   const [failed, setFailed] = useState(false)
@@ -76,11 +74,11 @@ export function useInbox() {
     refreshRuns()
     return () => { itemsSeq++; runsSeq++; stop.forEach(off => off()) }
   }, [watches.generation, attempt])
-  const combined = [...(loadedFor === watches.generation ? items.filter(item => watches.generation !== undefined || !('runId' in item)) : []), ...tools, ...browser, ...programs, ...pushes, ...comments, ...mail, ...notes.cards, ...watches.cards, ...watches.proposals].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const combined = [...(loadedFor === watches.generation ? items.filter(item => watches.generation !== undefined || !('runId' in item)) : []), ...tools, ...browser, ...programs, ...pushes, ...mail, ...notes.cards, ...watches.cards, ...watches.proposals].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   const all = [...[...new Map(combined.map(item => [item.id, item])).values()], ...team]
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   return {
-    watches, memoryDrafts: notes.drafts, memoryError: notes.error, failed, reload: () => { setFailed(false); setLoading(true); retry(value => value + 1) }, runs: runsFor === watches.generation ? runs : [], loading, pending: all.filter(undecided),
+    watches, drafts, memoryDrafts: notes.drafts, memoryError: notes.error, failed, reload: () => { setFailed(false); setLoading(true); retry(value => value + 1) }, runs: runsFor === watches.generation ? runs : [], loading, pending: all.filter(undecided),
     history: all.filter(item => !undecided(item)),
   }
 }
@@ -314,7 +312,8 @@ export function Inbox({ tab, data, replay, itemId }: {
         <a href="#/inbox" aria-current={tab === 'pending' ? 'page' : undefined}>Нужно ваше решение
           {data.pending.length > 0 && <Badge>{data.pending.length}</Badge>}
         </a>
-        <a href="#/inbox/drafts" aria-current={tab === 'drafts' ? 'page' : undefined}>Черновики</a>
+        {(tab === 'drafts' || !!data.drafts.items?.length || data.memoryDrafts.length > 0) &&
+          <a href="#/inbox/drafts" aria-current={tab === 'drafts' ? 'page' : undefined}>Черновики</a>}
         <a href="#/inbox/history" aria-current={tab === 'history' ? 'page' : undefined}>История</a>
       </nav>
       {itemId && tab !== 'drafts' && <p className="inbox-notice"><a href="#/inbox">Все запросы</a></p>}
@@ -322,10 +321,8 @@ export function Inbox({ tab, data, replay, itemId }: {
       {data.memoryError && <p className="inbox-notice" role="status">Предложения памяти недоступны для этого профиля.</p>}
       {data.failed ? <p className="inbox-notice" role="alert">Не удалось загрузить «Входящие». <Button variant="text" onClick={data.reload}>Повторить</Button></p> :
         data.loading ? <p className="inbox-notice">Загружаем…</p> :
-          tab === 'drafts' ? <Drafts key={'drafts-' + data.watches.generation} memory={data.memoryDrafts}
-            action={!replay && data.watches.generation !== undefined ? runId => <ProposeComment runId={runId} generation={data.watches.generation!} /> : undefined} /> :
-            cards.length > 0 ? cards.map(item => 'comment' in item ?
-            <CommentReview key={item.id + '-' + item.version} card={item} generation={data.watches.generation!} onResult={setMessage} /> : 'toolRequest' in item ?
+          tab === 'drafts' ? <Drafts {...data.drafts} memory={data.memoryDrafts} /> :
+            cards.length > 0 ? cards.map(item => 'toolRequest' in item ?
             <ToolApproval key={item.id} card={item} generation={data.watches.generation!} onResult={setMessage} /> : 'browserRequest' in item ?
             <BrowserApproval key={item.id} card={item} generation={data.watches.generation!} onResult={setMessage} /> : 'computerRequest' in item ?
             <ComputerApproval key={item.id} card={item} generation={data.watches.generation!} onResult={setMessage} /> : 'push' in item ?

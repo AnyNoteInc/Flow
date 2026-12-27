@@ -1,5 +1,5 @@
 import {
-  agentRoles, extensionUsage, mailSource, usageRef, workflowKey, type AgentRole, type ExtensionUsage, type ServerSnapshot, type ServiceCheck,
+  agentRoles, extensionUsage, mailSource, usageRef, workflowKey, type AgentRole, type ExtensionUsage, type ServerSnapshot,
   type UsageRef, type WorkflowDocument,
 } from '@flow/shared';
 import { graphReferences } from './publication';
@@ -20,8 +20,6 @@ export type UsageSources = {
   servers: () => Pick<ServerSnapshot, 'origin' | 'name' | 'roles' | 'projects' | 'workflows'>[];
   /** The chat routes that get a chat server with no project or workflow restriction (live only). */
   chat: readonly ('personal' | 'mcp')[];
-  connections: () => string[];
-  checks: ReadonlyMap<string, ServiceCheck>;
 };
 
 const limit = 200;
@@ -118,16 +116,7 @@ export function extensionUsageOf(sources: UsageSources): ExtensionUsage {
     return { name, users: users.items };
   });
 
-  const connectionNames = [...new Set([...sources.connections(), ...graphs.flatMap(({ draft, published }) =>
-    [draft, published].flatMap(graph => graph ? refs(graph).connections : []))])];
-  const connections = connectionNames.map(name => {
-    const users = collect();
-    users.add(...workflowUsers(graphs, graph => refs(graph).connections.includes(name)));
-    const lastCheck = sources.checks.get(name);
-    return { name, users: users.items, ...lastCheck && { lastCheck } };
-  });
-
-  return extensionUsage.parse({ roles, skills: skills.slice(0, 64), servers: servers.slice(0, 64), connections: connections.slice(0, 64) });
+  return extensionUsage.parse({ roles, skills: skills.slice(0, 64), servers: servers.slice(0, 64) });
 }
 
 /** The skill names among the loaded configuration paths: `skills/<name>/SKILL.md`. */
@@ -135,26 +124,4 @@ export function loadedSkillNames(paths: readonly string[]) {
   // A name the result schema refuses (such as `aux`) is left out, so one file does not break the whole answer.
   return paths.flatMap(path => /^skills\/([a-z][a-z0-9-]{0,39})\/SKILL\.md$/.exec(path)?.[1] ?? [])
     .filter(name => workflowKey.safeParse(name).success);
-}
-
-/**
- * The last result of «Проверить подключение», in the core's memory only (S7-12): nothing goes to flow.db.
- * A change of the connections forgets it, and a check that overlapped a change is not kept.
- */
-export function connectionChecks(revision: (name: string) => number | undefined) {
-  const results = new Map<string, ServiceCheck>();
-  let epoch = 0;
-  return {
-    results: results as ReadonlyMap<string, ServiceCheck>,
-    async check(name: string, run: () => ServiceCheck | Promise<ServiceCheck>) {
-      const started = epoch, before = revision(name);
-      const result = await run();
-      if (started === epoch && before !== undefined && revision(name) === before) results.set(name, result);
-      return result;
-    },
-    forget(...names: (string | undefined)[]) {
-      epoch++;
-      for (const name of names) if (name) results.delete(name);
-    },
-  };
 }

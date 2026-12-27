@@ -31,7 +31,7 @@ function Timeline({ plan, now, week }: { plan: ScheduleView; now: Date; week: bo
   </svg>
 }
 
-export function Schedule() {
+export function Schedule({ live }: { live: boolean }) {
   const [week, setWeek] = useState(false)
   const [plans, setPlans] = useState<ScheduleView[]>([])
   const [mailSource, setMailSource] = useState<'okno' | 'apple'>()
@@ -120,7 +120,7 @@ export function Schedule() {
         </>}
       </header>
       {editing && <><h3>{editing.graph.name} · Версия {editing.revision}</h3>
-        <TriggerForm draft={editing} initial={editing.graph.trigger.kind === 'schedule' ? editing.graph.trigger : defaultSchedule}
+        <TriggerForm live={live} draft={editing} initial={editing.graph.trigger.kind === 'schedule' ? editing.graph.trigger : defaultSchedule}
           saved={saved => { window.location.hash = workflowLink(saved.graph.id) }} cancel={() => setEditing(undefined)} /></>}
     </Card>
     {current ? <div className="schedule-view">

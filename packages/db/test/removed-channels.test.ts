@@ -6,7 +6,7 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { openStorage, type Storage } from '../src/index.js';
 
-// S8-03: a profile of an older «Поток» keeps the rows of its conversations. It opens, and nothing of them is shown or started again.
+// S8-03: a profile of an older «Поток» keeps the rows of its conversations and connections. It opens, and nothing of them is shown or started again.
 const migrationsFolder = join(import.meta.dirname, '../migrations');
 const owner = 'a'.repeat(64);
 const now = Date.now();
@@ -76,18 +76,19 @@ it('stops an observation of a conversation at start and keeps it readable, witho
   expect(db.watches.hits(owner)).toEqual([]);
 });
 
-it('never reads a connection of a removed kind and forgets it once, without touching the rights of processes', () => {
+it('names every connection of an older Flow without reading its document, and forgets each once', () => {
   const epoch = db.access.epoch();
-  for (const [name, kind] of [['work-mail', 'exchange'], ['phone', 'telegram']])
-    old('INSERT INTO company_connections(name,kind,document,revision,updated_at) VALUES(?,?,?,1,?)', name, kind, JSON.stringify({ kind, name }), now);
-  const jaeger = { kind: 'jaeger', name: 'traces', origin: 'https://jaeger.company.test/', services: [],
-    limits: { timeoutSeconds: 20, maxResults: 200, maxRangeHours: 24, maxBytes: 1 << 20 } } as const;
-  db.companyConnections.save({ ...jaeger, services: [] }, null);
-  expect(db.companyConnections.list().map(item => item.connection.name)).toEqual(['traces']);
-  expect(db.companyConnections.get('phone')).toBeUndefined();
-  expect(db.companyConnections.retired()).toEqual([{ name: 'phone', kind: 'telegram' }, { name: 'work-mail', kind: 'exchange' }]);
-  for (const name of ['phone', 'work-mail', 'traces', 'phone']) db.companyConnections.retire(name);
-  expect(db.companyConnections.retired()).toEqual([]);
-  expect(db.companyConnections.list()).toHaveLength(1);
+  const kinds = ['elasticsearch', 'exchange', 'gitlab', 'grafana', 'jaeger', 'jira', 'sentry', 'telegram'];
+  for (const kind of kinds)
+    old('INSERT INTO company_connections(name,kind,document,revision,updated_at) VALUES(?,?,?,1,?)', 'my-' + kind, kind, '{"old":1}', now);
+  // A kind nobody knows stays: no name of its secrets is known either.
+  old('INSERT INTO company_connections(name,kind,document,revision,updated_at) VALUES(?,?,?,1,?)', 'later', 'later', '{}', now);
+  expect(db.retiredConnections.list()).toEqual(kinds.map(kind => ({ name: 'my-' + kind, kind })));
+  for (const kind of [...kinds, 'jira']) db.retiredConnections.remove('my-' + kind);
+  db.retiredConnections.remove('later');
+  expect(db.retiredConnections.list()).toEqual([]);
+  const file = new Database(join(home, 'flow.db'), { readonly: true });
+  expect(file.prepare('SELECT name FROM company_connections').pluck().all()).toEqual(['later']);
+  file.close();
   expect(db.access.epoch()).toBe(epoch);
 });

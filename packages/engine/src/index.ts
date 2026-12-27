@@ -23,7 +23,6 @@ export * from './inspect.js';
 export * from './editor.js';
 
 export * from './project-tree.js';
-export * from './company-repo.js';
 export * from './changes.js';
 export * from './local-repos.js';
 export * from './local-branches.js';

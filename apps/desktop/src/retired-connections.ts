@@ -5,21 +5,21 @@ import type { Vault } from './secrets';
 
 interface Options {
   home: string;
-  store: { retired(): { name: string; kind: RetiredKind }[]; retire(name: string): void };
+  store: { list(): { name: string; kind: RetiredKind }[]; remove(name: string): void };
   vault: Pick<Vault, 'remove'>;
 }
 
 /**
- * S8-03: secrets and files of connections «Поток» no longer has. It runs at every start: names first, then the keychain,
+ * S8-03, S8-04: secrets and files of connections «Поток» no longer has. It runs at every start: names first, then the keychain,
  * then the row, which is the only place that names the secrets. A locked keychain leaves the row for the next start.
  * Without such rows nothing touches the keychain. Answers how many connections are left.
  */
 export async function clearRetiredConnections({ home, store, vault }: Options) {
   let left = 0;
-  for (const { name, kind } of store.retired()) try {
+  for (const { name, kind } of store.list()) try {
     for (const slot of retiredConnections[kind]) await vault.remove(connectionSecretName(name, slot));
     if (kind === 'telegram') await vault.remove('telegram-db.' + name);
-    store.retire(name);
+    store.remove(name);
   } catch { left++; }
   // The encrypted sessions of TDLib: one folder per connection, named by 24 characters of a hash.
   const root = join(home, 'state', 'telegram');

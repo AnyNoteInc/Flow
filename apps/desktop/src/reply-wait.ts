@@ -1,12 +1,7 @@
 import type { Storage } from '@flow/db';
 import type { RunQueue, StepContext } from '@flow/engine';
-import { jiraProjectOf, sameRevision, type GraphNode, type ReplyOutcome, type RunSummary, type WatchHit, type WatchView } from '@flow/shared';
+import { sameRevision, type GraphNode, type ReplyOutcome, type RunSummary, type WatchHit, type WatchView } from '@flow/shared';
 import type { Watcher } from '@flow/watch';
-
-/** Outside the test profile a wait follows a comment on a named GitLab MR or Jira issue (S6-17.3b). */
-export function companyWait({ source, target }: { source: string; target: string }) {
-  return source === 'gitlab' ? /^mr-[1-9][0-9]{0,9}$/.test(target) : source === 'jira' && !!jiraProjectOf(target);
-}
 
 type Active = {
   owner: string;
@@ -17,7 +12,7 @@ type Active = {
 };
 
 export function replyWaits(store: Storage['runs'], queue: Pick<RunQueue, 'resumeWait' | 'cancel'>,
-  watches: Pick<Watcher, 'create' | 'cancelRun'>, current: () => string | undefined, failed: () => void, live = false) {
+  watches: Pick<Watcher, 'create' | 'cancelRun'>, current: () => string | undefined, failed: () => void) {
   const owners = new Map<string, string | undefined>();
   const pending = new Map<string, Active>();
   // A receipt may precede n8n's waiting status. Consume it once, only after
@@ -39,16 +34,12 @@ export function replyWaits(store: Storage['runs'], queue: Pick<RunQueue, 'resume
         request.preview || request.runId!==run.id || request.kind!=='wait' || step.status!=='running' ||
         !sameRevision(run.version,store.get(run.id).version)) throw new Error('Inactive wait');
     const ref = {runId:run.id,nodeId:node.id,stepId:step.id,executionId:request.executionId,version:run.version};
-    // The test profile waits for its recorded MR. Outside it (S6-17.3b) a wait follows a comment on the
-    // named merge request of the run's project or on the named issue.
-    const events = { gitlab: 'mr.comment', jira: 'issue.comment' } as const;
+    // Only the training profile has this step, and it waits for its recorded merge request.
     const { source, target } = node.parameters;
-    if (live ? !companyWait(node.parameters) : source !== 'gitlab' || target !== 'mr-17')
-      throw new Error('Inactive wait');
+    if (source !== 'gitlab' || target !== 'mr-17') throw new Error('Inactive wait');
     const watch = watches.create(owner, {
-      // An issue key names its own project; a merge request is one of the run's project.
-      source, target, project: live ? (source === 'jira' && jiraProjectOf(target)) || run.event.project : 'billing', repeat: false, onExpiry: 'notify',
-      condition: { event: events[source as keyof typeof events] }, action: { kind: 'notify' },
+      source, target, project: 'billing', repeat: false, onExpiry: 'notify',
+      condition: { event: 'mr.comment' }, action: { kind: 'notify' },
       expiresAt: new Date(Date.now() + node.parameters.timeoutMinutes * 60_000).toISOString(),
     }, { creator: 'process', runId: run.id });
     pending.set(run.id, { owner, watch, ref });

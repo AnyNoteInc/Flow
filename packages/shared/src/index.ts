@@ -13,7 +13,6 @@ export * from './updates.js';
 
 export * from './execution.js';
 export * from './delivery.js';
-export * from './issue-comments.js';
 
 export * from './tools.js';
 
@@ -63,9 +62,6 @@ export * from './transfer.js';
 
 export * from './team.js';
 export * from './names.js';
-export * from './services.js';
 export * from './extensions.js';
-export * from './company-connections.js';
-export * from './company-watches.js';
-export * from './observability.js';
+export * from './retired-connections.js';
 export * from './turbo-cache.js';

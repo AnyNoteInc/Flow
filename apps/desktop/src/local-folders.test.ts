@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { openStorage, type Storage } from '@flow/db';
 import { refusedFolder, localFolderHandlers } from './local-folders';
-import { companyFacts, processScope } from './repositories';
+import { processScope } from './repositories';
 
 let base: string, home: string, db: Storage, picked: string[] | undefined;
 const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t.invalid',
@@ -58,9 +58,8 @@ it('adds a folder only from the system window and shows its repositories as a tr
   repository(join(code, 'web'));
   expect((await h['repos.folders']({ generation: 4 })).folders[0]!.repositories).toBe(1);
   expect((await h['repos.scanFolder']({ generation: 4, folder: folder!.id })).folders[0]!.repositories).toBe(2);
-  // Nothing of the folder reaches Codex: no process scope or fact of a chat names it.
+  // Nothing of the folder reaches Codex: no process scope names it.
   expect(processScope(db, 'daily')).toEqual({ code: false, reason: 'none' });
-  expect(JSON.stringify(companyFacts(db))).not.toContain('api');
   expect((await h['repos.removeFolder']({ generation: 4, folder: folder!.id })).folders).toEqual([]);
 });
 

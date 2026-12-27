@@ -22,22 +22,17 @@ interface Options {
   builtinReady(): boolean;
   notify(card: CommandCard): void;
   observe?(id: string, event: RoutedEvent): void;
-  /** Outside the test profile: neither the recorded issues nor the payment rule of the training exist there (S8-04). */
-  live: boolean;
-  /** S6-17.3a: there, issues come from the company's Sentry and are checked against its connection. */
-  issues?(event: RoutedEvent): boolean;
-  /** S6-17.3e1: whether the built-in process has a company repository for this error. */
-  builtinFits?(event: RoutedEvent): boolean;
 }
 
-export function eventRouting({ db, commands, redactor, queue, deploy, catalog, builtinReady, notify, observe, live, issues, builtinFits }: Options) {
+/** Rules for the recorded events of the training profile. The released app receives no events and has none of this (S8-04). */
+export function eventRouting({ db, commands, redactor, queue, deploy, catalog, builtinReady, notify, observe }: Options) {
   const store = db.routing;
-  if (!live) store.save(paymentRule, true);
+  store.save(paymentRule, true);
   function inScope(rule: RouteRule) {
-    return live || rule.workflowId !== paymentRule.workflowId || rule.project === paymentRule.project;
+    return rule.workflowId !== paymentRule.workflowId || rule.project === paymentRule.project;
   }
   function knownSource(event: RoutedEvent, workflowId?: string) {
-    return (live ? !!issues?.(event) : recordedIssueMatches(event, workflowId)) && (!event.issue || event.externalId === event.issue.externalId);
+    return recordedIssueMatches(event, workflowId) && (!event.issue || event.externalId === event.issue.externalId);
   }
 
   function version(rule: RouteRule) {
@@ -57,7 +52,7 @@ export function eventRouting({ db, commands, redactor, queue, deploy, catalog, b
     const binding = version(rule);
     return store.get(rule.id)?.revision === rule.revision && knownSource(event, rule.workflowId) && matchesEvent(rule, event) &&
       rights === db.publications.rights(rule.workflowId) && binding !== undefined && sameRevision(binding, action.version) &&
-      (binding ? deploy.state(rule.workflowId) === 'ready' : builtinReady() && !!event.issue && (builtinFits?.(event) ?? true));
+      (binding ? deploy.state(rule.workflowId) === 'ready' : builtinReady() && !!event.issue);
   }
 
   function start(action: RouteAction, rights: string) {

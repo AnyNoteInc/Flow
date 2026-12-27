@@ -244,14 +244,18 @@ export function graphOperation(node: GraphNode) {
   return node.type === 'draft' ? 'compose' : node.type === 'awaitReply' ? 'wait' : node.type === 'letters' ? 'collect' : node.type;
 }
 
-const removedSteps = new Set<GraphNode['type']>(['communicate', 'awaitReply']);
+// S8-04: `live` is the released app. It reads no Sentry, GitLab or Jira of its own, so the block that collected their events,
+// the wait for an answer there and the start by an event are gone from it. The training profile keeps its recorded events.
+const removedStep = (node: GraphNode, live: boolean) => node.type === 'communicate' || node.type === 'awaitReply' ||
+  live && (node.type === 'collect' || node.type === 'wait' && 'source' in node.parameters);
+const removedTrigger = ({ kind }: WorkflowTrigger, live: boolean) => kind === 'message' || live && kind === 'event';
 /** A process built on something «Поток» no longer has (S8-03): it opens and explains itself, but nothing saves, tests, publishes or starts it. */
-export const usesRemovedSteps = (graph: WorkflowDocument) =>
-  graph.trigger.kind === 'message' || graph.nodes.some(node => removedSteps.has(node.type));
+export const usesRemovedSteps = (graph: WorkflowDocument, live: boolean) =>
+  removedTrigger(graph.trigger, live) || graph.nodes.some(node => removedStep(node, live));
 /** The same process without them, started by hand: what the person gets with one press. */
-export function withoutRemovedSteps(graph: WorkflowDocument): WorkflowDocument {
-  const nodes = graph.nodes.filter(node => !removedSteps.has(node.type));
-  return workflowDocument.parse({ ...graph, schemaVersion: 1, trigger: graph.trigger.kind === 'message' ? { kind: 'manual' } : graph.trigger,
+export function withoutRemovedSteps(graph: WorkflowDocument, live: boolean): WorkflowDocument {
+  const nodes = graph.nodes.filter(node => !removedStep(node, live));
+  return workflowDocument.parse({ ...graph, schemaVersion: 1, trigger: removedTrigger(graph.trigger, live) ? { kind: 'manual' } : graph.trigger,
     nodes, connections: connectSteps(nodes) });
 }
 export function summaryGraph(id: string, project: string, channel: string): WorkflowDocument {
@@ -264,12 +268,6 @@ export function summaryGraph(id: string, project: string, channel: string): Work
   ];
   return workflowDocument.parse({ schemaVersion: 1, id, name: 'Утренняя сводка', project,
     trigger: { kind: 'manual' }, nodes, connections: connectSteps(nodes) });
-}
-/** The same summary on a company Sentry connection: its name and one of its projects (S6-17.3c). */
-export function companySummaryGraph(id: string, connection: string, project: string): WorkflowDocument {
-  const graph = summaryGraph(id, project, project);
-  return workflowDocument.parse({ ...graph, nodes: graph.nodes.map(node => node.type === 'collect' ?
-    { ...node, parameters: { ...node.parameters, connection } } : node) });
 }
 
 export const workflowActor = z.strictObject({

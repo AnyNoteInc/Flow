@@ -42,7 +42,7 @@ async function bootCore() {
   db = await openStorage(root, { mode: 'replay', migrationsFolder: migrations });
   const redactor = createRedactor();
   const catalog = workflowCatalog(root, db.graphs, redactor);
-  router = eventRouting({ db, live: false, commands: commandReview(db, catalog, vi.fn(), vi.fn()), catalog, redactor,
+  router = eventRouting({ db, commands: commandReview(db, catalog, vi.fn(), vi.fn()), catalog, redactor,
     queue: { enqueue: db.runs.enqueue },
     deploy: { state: () => 'ready', enqueue: (workflow, version, input, priority, origin) => db.runs.enqueue(workflow, input!, priority, version, origin) },
     notify: vi.fn(), builtinReady: () => true });

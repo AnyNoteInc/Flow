@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
-import { connectSteps, graphOperation, summaryGraph, workflowDocument, type GraphAgentTask, type NodeRequest } from '@flow/shared';
+import { connectSteps, graphOperation, summaryGraph, usesRemovedSteps, workflowDocument, type GraphAgentTask, type NodeRequest, type WorkflowDocument } from '@flow/shared';
 import { workflowCatalog, type WorkflowCatalog } from './workflow-catalog';
 import { publicationService } from './publication';
 import { summaryFixture, testedProfiles } from './summary';
@@ -151,8 +151,8 @@ it('invalidates a pending publication only when an effective profile used in the
   expect(() => service.request({ ...target, action: 'publish' })).toThrow('Fresh test');
 });
 
-it('names the removed channels as the reason a process cannot be tested, in the training build and with company data', () => {
-  const options = { home: '', catalog: {} as never, history: {} as never, runtime: () => undefined, agent, transcript: '' };
+it('names the removed channels as the reason a process cannot be tested, in the training build and in the released app', () => {
+  const options = { home: '', history: {} as never, runtime: () => undefined, agent, transcript: '' };
   for (const live of [false, true])
-    expect(workflowTests({ ...options, live }).validate(oldConversation())).toEqual({ ok: false, reason: 'removed' });
+    expect(workflowTests({ ...options, live, catalog: { removed: (graph: WorkflowDocument) => usesRemovedSteps(graph, live) } as never }).validate(oldConversation())).toEqual({ ok: false, reason: 'removed' });
 });

@@ -164,7 +164,6 @@ export function Logs({ run, thread, finished, session, sequence }: {
         {!run && <Select aria-label="Процесс" value={workflowId} onChange={next => { setWorkflow(next); setLimit(300) }}>
           <Option value="">Все процессы</Option>
           {workflows.map(item => <Option value={item.id} key={item.id}>{item.name} · {item.id}</Option>)}
-          {!workflows.some(item => item.id === 'sentry-fix') && <Option value="sentry-fix">Разбор ошибок</Option>}
           <Option value="engine-check">Проверка движка</Option>
         </Select>}
         <Field aria-label="Репозиторий" placeholder="Репозиторий" value={repo} maxLength={256}

@@ -8,7 +8,7 @@ import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
 import { callGateway, ExternalReadError, toolAuthority } from '@flow/mcp';
 import { startGateway } from '@flow/mcp-gateway/server';
-import { summaryGraph, toolAlias, type ServerCard, type ServerDecision, type ToolSubject } from '@flow/shared';
+import { summaryGraph, toolAlias, withoutRemovedSteps, type ServerCard, type ServerDecision, type ToolSubject } from '@flow/shared';
 import { liveMcp } from './live-mcp';
 import { context7Access, context7Login, context7Resource } from './context7-oauth';
 import { mcpHeader } from './mcp-headers';
@@ -125,7 +125,7 @@ function authenticate(action: 'signIn' | 'signOut', { digest, revision } = card(
 }
 
 async function restartWithWorkflow() {
-  const graph = summaryGraph('check-mcp', 'billing-api', 'billing');
+  const graph = withoutRemovedSteps(summaryGraph('check-mcp', 'billing-api', 'billing'), true);
   const { revision, digest } = workflowCatalog(home, db.graphs, createRedactor()).save({ graph, expected: null });
   db.graphs.apply(graph.id, { revision, digest }, 'active');
   await stop();
@@ -534,7 +534,7 @@ it('checks the applied live workflow, project, role and executing agent step for
   writeFileSync(file, declaration + '[mcp_servers.context7.flow]\nagents=["analyst"]\nprojects=["billing-api"]\nworkflows=["daily"]\n');
   await approve();
   const id = 'daily';
-  const graph = summaryGraph(id, 'billing-api', 'billing');
+  const graph = withoutRemovedSteps(summaryGraph(id, 'billing-api', 'billing'), true);
   const { revision, digest } = workflowCatalog(home, db.graphs, createRedactor()).save({ graph, expected: null });
   const version = { revision, digest };
   db.graphs.apply(id, version, 'active');
