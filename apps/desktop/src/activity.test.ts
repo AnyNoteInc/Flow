@@ -25,12 +25,16 @@ it('rebuilds read-only, deduplicated history and log locations while rejecting c
   let db: Storage | undefined;
   let logs: SessionLogger | undefined;
   let activity: ReturnType<typeof activityService> | undefined;
+  /** Each count of the activity: over everything, or from the cursor. */
+  const whole: boolean[] = [];
   const date = new Date().toLocaleDateString('sv-SE');
   const query = { from: date, to: date, who: 'all' as const };
   async function open(broken = false) {
     db = await openStorage(home, { mode: 'replay', migrationsFolder });
     logs = createSessionLogger(home, { onLine: line => activity!.written(line) });
     if (broken) vi.spyOn(logs, 'visit').mockRejectedValueOnce(new Error('Test read failure'));
+    const { refresh } = db.activity;
+    db.activity.refresh = (zone, history, full = false) => { whole.push(full); return refresh(zone, history, full); };
     activity = activityService(db, logs, vi.fn());
     await activity.start();
     return { store: db, ledger: logs, service: activity };
@@ -93,7 +97,13 @@ it('rebuilds read-only, deduplicated history and log locations while rejecting c
     fresh.service.daily();
     expect(fresh.store.activity.query(query)).toEqual(result);
     await close();
+    // A usual start counts only what is new, and still sees what was recorded after the last count.
+    const record = await openStorage(home, { mode: 'replay', migrationsFolder });
+    record.activity.record('chat.message', crypto.randomUUID());
+    record.close();
+    whole.length = 0;
     const again = await open();
-    expect(again.store.activity.query(query)).toEqual(result);
+    expect(whole).toEqual([false]);
+    expect(again.store.activity.query(query).totals.count).toBe(4);
   } finally { await close(); await rm(home, { recursive: true, force: true }); }
 });
