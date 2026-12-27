@@ -134,7 +134,7 @@ test('an ordinary chat reads through a server at once and changes something ther
     }
   });
 
-test('the servers of an older profile are switched on with one press, after one window with every command and address',
+test('the servers of an older profile are switched on with one press, after windows with every command and address',
   { timeout: 120_000 }, async () => {
     const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-mcpold-'));
     const keyed = await httpServer({ key: 'demo-value-7391' }), signed = await httpServer({ signIn: true });
@@ -170,10 +170,13 @@ test('the servers of an older profile are switched on with one press, after one 
       await all.click();
       let card = await open('Документы');
       await state(card, 'Включён');
-      const asked = await app.evaluate(() => globalThis.questions);
-      assert.equal(asked.length, 2);
-      for (const part of ['Включить серверы (4)?', keyed.url, signed.url, 'Документы', 'Архив', '--collection catalog', process.execPath]) assert.ok(asked[1].includes(part), part);
-      assert.ok(!asked[1].includes('flow-no-such-program'));
+      // The first window was declined. The four servers then take as many as can be read without a cut, each server whole in one of them.
+      const asked = (await app.evaluate(() => globalThis.questions)).slice(1);
+      assert.equal(asked.reduce((sum, text) => sum + Number(/Включить серверы \((\d+)\)\?/.exec(text)?.[1] ?? 1), 0), 4);
+      if (asked.length > 1) asked.forEach((text, index) => assert.ok(text.includes('Часть ' + (index + 1) + ' из ' + asked.length)));
+      for (const parts of [['Задачи', keyed.url], ['Метрики', signed.url], ['Документы', process.execPath], ['Архив', '--collection catalog', process.execPath]])
+        assert.equal(asked.filter(text => parts.every(part => text.includes(part))).length, 1, parts[0]);
+      assert.ok(!asked.join().includes('flow-no-such-program'));
       await all.waitFor({ state: 'detached' });
       await state(await open('Архив'), 'Включён');
       card = await open('Черновики');
