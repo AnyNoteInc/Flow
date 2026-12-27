@@ -138,6 +138,8 @@ dialog::backdrop { background: var(--scrim); }
   align-items: start;
   gap: 20px;
 }
+.inbox:has(> .inbox-aside:empty) { grid-template-columns: minmax(0, 1fr); }
+.inbox-aside:empty { display: none; }
 .inbox-queue { padding: 0; }
 .inbox-queue > nav {
   display: flex;

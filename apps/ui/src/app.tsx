@@ -53,7 +53,11 @@ function Toast({ refused }: { refused?: { reason: BrowserRefusal } }) {
     timer.current = window.setTimeout(() => show(undefined), time)
   }, [])
   useEffect(() => {
-    const stop = window.flow?.on('settings.notice', (kind: NoticeKind) => say('info', notices[kind], 4000))
+    const stop = window.flow?.on('settings.notice', (kind: NoticeKind) => {
+      // The Inbox and the chat show the card itself, and the menu counts it.
+      if (kind === 'inbox' && /^(overview|inbox)/.test(resolveRoute(window.location.hash).id)) return
+      say('info', notices[kind], 4000)
+    })
     return () => { stop?.(); clearTimeout(timer.current) }
   }, [say])
   useEffect(() => { if (refused) say('warning', refusals[refused.reason], 8000) }, [refused, say])

@@ -53,9 +53,10 @@ test('chat sessions are listed, searched, continued, renamed, pinned, archived a
       try { return runtime.prepare(sql).pluck().all(...values); } finally { runtime.close(); }
     };
 
-    // A new session shows the day: what works, what waits and what starts next.
+    // A new session of an idle profile has nothing to report: no empty tiles.
     await list().getByText('Здесь появятся ваши сессии.').waitFor();
-    for (const name of ['Сейчас работают', 'Ждут вас', 'Дальше по расписанию']) await page.getByRole('region', { name }).waitFor();
+    await page.getByRole('heading', { name: 'Начните разговор' }).waitFor();
+    assert.equal(await page.getByRole('group', { name: 'Сводка' }).count(), 0);
     assert.equal(await heading(), 'Новая сессия');
     await shot('sessions-new');
 
