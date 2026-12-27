@@ -69,12 +69,19 @@ export function browserReader({ isolated, person, emptyProfile, hidden }: Option
   async function page(url: string, options: BrowserRead): Promise<SeenPage> {
     const { profile, done } = await profileFor(url, options);
     const origin = originOf(url), stop = AbortSignal.any([options.signal, AbortSignal.timeout(patience * 2)]);
-    const view = await hidden(profile, new Set(origin ? [origin] : []), new URL(url).host);
+    const over = new Promise<never>((_, reject) => stop.addEventListener('abort', () => reject(new ReadRefused('offline')), { once: true }));
+    over.catch(() => undefined);
+    const opening = hidden(profile, new Set(origin ? [origin] : []), new URL(url).host);
+    let view: Awaited<typeof opening>;
+    try { view = await Promise.race([opening, over]); }
+    catch {
+      void opening.then(late => { late.close(); }, () => undefined);
+      done();
+      throw new ReadRefused('offline');
+    }
     const { contents } = view;
     let status = 0;
     contents.on('did-navigate', (_event, _url, code) => { status = code; });
-    const over = new Promise<never>((_, reject) => stop.addEventListener('abort', () => reject(new ReadRefused('offline')), { once: true }));
-    over.catch(() => undefined);
     try {
       await Promise.race([contents.loadURL(url).catch((error: { code?: string }) => {
         // The page went on to another host by itself: the sign-in of the site is over, or it never was.

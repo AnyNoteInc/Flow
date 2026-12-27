@@ -166,3 +166,16 @@ it('ends what nobody can read any more and goes on with the rest', async () => {
   db.observations.postpone(good.id, at + 2 * 86_400_000);
   expect(db.observations.next(owner)).toBe(at + 2 * 86_400_000);
 });
+
+it('restores and ends the others when one of them cannot be written', async () => {
+  let db = await open();
+  const made = (patch?: Partial<ObservationDefinition>) => db.observations.create(owner, definition(patch), {}, 100, at)!;
+  const run = () => made({ creator: 'process', runId: randomUUID() });
+  const [stuck, other] = [run(), run()], [late, last] = [made(), made()];
+  raw('flow.db', flow => { flow.exec(`CREATE TRIGGER stuck BEFORE UPDATE ON watches WHEN old.id IN ('${stuck.id}','${late.id}') BEGIN SELECT RAISE(ABORT,'stuck'); END`); });
+  db = await open();
+  db.observations.restore(at + 5);
+  expect(db.observations.get(owner, stuck.id).status).toBe('waiting');
+  expect(db.observations.get(owner, other.id).status).toBe('cancelled');
+  expect(db.observations.expire(at + 86_400_000).map(({ hit }) => hit.watchId)).toEqual([last.id]);
+});

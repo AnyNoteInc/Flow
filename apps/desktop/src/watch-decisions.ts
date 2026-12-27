@@ -11,10 +11,10 @@ const neutral = 'Событие наблюдения';
  * What a waiting run gets of a hit (S8-10). `closed`: the code of the repository stays on this computer, and so do its
  * names and commits. The summary is written into the run, where any chat may read it: words only the person may open stay out.
  */
-export function shareable(hit: ObservationHit, subject: ObservationSubject, closed: boolean): ObservationHit {
-  if (hit.expired || hit.trouble || !(closed || personalSubject(subject))) return hit;
+export function shareable(hit: ObservationHit, subject: ObservationSubject | undefined, closed: boolean): ObservationHit {
+  if (hit.expired || hit.trouble || !(closed || !subject || personalSubject(subject))) return hit;
   const { facts, link, ...rest } = hit;
-  return closed ? { ...rest, title: neutral, shown: neutral, summary: 'Код этого репозитория не покидает компьютер, поэтому процесс знает только, что изменение было.' } :
+  return closed || !subject ? { ...rest, title: neutral, shown: neutral, summary: 'Код этого репозитория не покидает компьютер, поэтому процесс знает только, что изменение было.' } :
     { ...rest, ...(facts && { facts }), ...(link && { link }), summary: 'Прочитанный текст в прогон не записан.' };
 }
 

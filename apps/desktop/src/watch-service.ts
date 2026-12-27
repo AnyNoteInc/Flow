@@ -12,7 +12,7 @@ import { powerMonitor } from 'electron';
 import { createWatcher } from '@flow/watch';
 import type { Storage } from '@flow/db';
 import type { Redactor, SessionLogger } from '@flow/logging';
-import { commChannel,eventCard,eventOperation,observedOperation,sameRevision,sourceKind,standardLimits,type CommChannel,type ObservationCheck, type ObservationHit, type WatchCheck, type WatchHit, type WatchVerdict } from '@flow/shared';
+import { commChannel,eventCard,eventOperation,observedOperation,sameRevision,sourceKind,standardLimits,type CommChannel,type ObservationCheck, type ObservationHit, type ObservationSubject, type WatchCheck, type WatchHit, type WatchVerdict } from '@flow/shared';
 import type { EventChannel, FlowEvents, WatchInput } from '@flow/shared';
 import type { Handlers } from './gateway';
 
@@ -116,7 +116,9 @@ export function watchService(db: Storage, account: WatchAccount, publish: Publis
     } catch { return true; }
   }
   async function pass(owner: string, hit: ObservationHit) {
-    waits.observed(owner, shareable(hit, db.observations.get(owner, hit.watchId).subject, await closed(owner, hit)));
+    let subject: ObservationSubject | undefined;
+    try { ({ subject } = db.observations.get(owner, hit.watchId)); } catch { /* Then nothing of it is told. */ }
+    waits.observed(owner, shareable(hit, subject, await closed(owner, hit)));
   }
   const waits = replyWaits(db.runs, queue, engine, account.owner,
     () => logs.log('error', 'watch.cancel.failed', 'Не удалось завершить ожидание ответа'), db, observations.waits);

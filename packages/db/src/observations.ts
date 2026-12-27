@@ -151,7 +151,7 @@ export function observationStore(db: Database.Database, mode: ExecutionMode, not
         const found = work(row);
         if (found) return db.transaction(() => finish(found, now, { summary: 'Срок наблюдения истёк, условие не выполнилось.' })).immediate() ?? [];
       } catch { /* It ends without a card: the others must not wait for it. */ }
-      db.prepare("UPDATE watches SET definition=json_set(definition,'$.status','expired') WHERE id=?").run(row.id);
+      try { db.prepare("UPDATE watches SET definition=json_set(definition,'$.status','expired') WHERE id=?").run(row.id); } catch { /* Next time. */ }
       return [];
     });
   }
@@ -285,28 +285,27 @@ export function observationStore(db: Database.Database, mode: ExecutionMode, not
 
   /** After a start: the runs that waited are gone, and a card written before a crash wins over a definition that still waits. */
   function restore(now: number) {
-    db.transaction(() => {
-      const receipts = db.prepare('SELECT receipt FROM runtime.watch_hits WHERE watch_id=? AND receipt IS NOT NULL ORDER BY rowid DESC LIMIT 1').pluck();
-      for (const row of db.prepare<[string], Row>(select + waiting).all(mode)) {
-        const found = work(row);
-        if (!found) {
-          // Written by a newer version or damaged: nothing here can read it, so nothing waits for it.
-          db.prepare("UPDATE watches SET definition=json_set(definition,'$.status','cancelled') WHERE id=?").run(row.id);
-          continue;
-        }
-        const { item, place } = found, saved = receipts.get(item.id);
-        const hit = saved ? observationHit.safeParse(JSON.parse(String(saved))).data : undefined;
-        if (item.creator === 'process') {
-          write({ ...item, status: 'cancelled', revision: item.revision + 1 }, place);
-          audit('system', 'cancelled', item.id, now, [item.subject.kind, item.revision]);
-        } else if (hit && !hit.trouble && hit.revision >= item.revision && (hit.expired || !item.repeat)) {
-          write({ ...item, status: hit.expired ? 'expired' : 'triggered', revision: hit.revision + 1 }, place);
-          audit('system', 'recovered', item.id, now, [item.subject.kind, item.revision]);
-        // The state lives in the other database: a restored copy or a reset may have the observation without it.
-        } else if (row.next_at === null) db.prepare(`INSERT INTO runtime.watch_state(watch_id,updated_at,next_at) VALUES(?,0,?)
-          ON CONFLICT(watch_id) DO UPDATE SET next_at=excluded.next_at`).run(item.id, now);
+    const receipts = db.prepare('SELECT receipt FROM runtime.watch_hits WHERE watch_id=? AND receipt IS NOT NULL ORDER BY rowid DESC LIMIT 1').pluck();
+    const one = db.transaction((row: Row) => {
+      const found = work(row);
+      if (!found) {
+        // Written by a newer version or damaged: nothing here can read it, so nothing waits for it.
+        db.prepare("UPDATE watches SET definition=json_set(definition,'$.status','cancelled') WHERE id=?").run(row.id);
+        return;
       }
-    }).immediate();
+      const { item, place } = found, saved = receipts.get(item.id);
+      const hit = saved ? observationHit.safeParse(JSON.parse(String(saved))).data : undefined;
+      if (item.creator === 'process') {
+        write({ ...item, status: 'cancelled', revision: item.revision + 1 }, place);
+        audit('system', 'cancelled', item.id, now, [item.subject.kind, item.revision]);
+      } else if (hit && !hit.trouble && hit.revision >= item.revision && (hit.expired || !item.repeat)) {
+        write({ ...item, status: hit.expired ? 'expired' : 'triggered', revision: hit.revision + 1 }, place);
+        audit('system', 'recovered', item.id, now, [item.subject.kind, item.revision]);
+      // The state lives in the other database: a restored copy or a reset may have the observation without it.
+      } else if (row.next_at === null) db.prepare(`INSERT INTO runtime.watch_state(watch_id,updated_at,next_at) VALUES(?,0,?)
+        ON CONFLICT(watch_id) DO UPDATE SET next_at=excluded.next_at`).run(item.id, now);
+    });
+    for (const row of db.prepare<[string], Row>(select + waiting).all(mode)) try { one.immediate(row); } catch { /* The others are restored all the same. */ }
   }
   /**
    * Outside the training profile nothing delivers the events of the former connections any more (S8-10). Their observations

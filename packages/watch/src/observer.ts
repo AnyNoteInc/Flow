@@ -70,7 +70,7 @@ export function createObserver(options: ObserverOptions) {
     if (askAgain) next = Math.min(next ?? askAgain, askAgain);
     if (next === undefined) return;
     // What is due but waits for a free lane is taken up when a reading ends.
-    timer = setTimeout(tick, Math.min(day, next > time ? next - time : active.size ? 1000 : stuck || held.size ? minute : 1));
+    timer = setTimeout(tick, Math.min(day, next > time ? next - time : !active.size && (stuck || held.size) ? minute : 1000));
     timer.unref();
   }
   /** The store may fail for a while, or for one row for good. Neither stops the application, the clock or the other observations. */

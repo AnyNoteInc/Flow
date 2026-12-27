@@ -393,13 +393,18 @@ export function createBrowser(options: BrowserOptions) {
       view.setBounds({ x: 0, y: 0, width: 1280, height: 1600 });
       // A service worker the site left in the person's browser would send in place of the page, past the rules for this
       // tab: the page is loaded around it and gets no way to call one.
-      await view.webContents.loadURL('about:blank');
       const { debugger: protocol } = view.webContents;
-      protocol.attach('1.3');
-      await protocol.sendCommand('Network.enable', { maxTotalBufferSize: 0 });
-      await protocol.sendCommand('Network.setBypassServiceWorker', { bypass: true });
-      await protocol.sendCommand('Page.enable');
-      await protocol.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: withoutWorkers });
+      try {
+        await view.webContents.loadURL('about:blank');
+        protocol.attach('1.3');
+        await protocol.sendCommand('Network.enable', { maxTotalBufferSize: 0 });
+        await protocol.sendCommand('Network.setBypassServiceWorker', { bypass: true });
+        await protocol.sendCommand('Page.enable');
+        await protocol.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: withoutWorkers });
+      } catch (error) {
+        if (!view.webContents.isDestroyed()) view.webContents.close({ waitForBeforeUnload: false });
+        throw error;
+      }
       watch(tab);
       return { contents: view.webContents, strayed: () => tab.notice === 'site' || tab.notice === 'blocked', sends: () => !!tab.sends, close() {
         for (const [key, value] of byContents) if (value === tab) byContents.delete(key);
