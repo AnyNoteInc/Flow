@@ -28,7 +28,8 @@ import { z } from 'zod';
 import { scheduleView, scheduleDates, scheduleTrigger, scheduleControl, triggerInput } from './schedules.ts';
 import { routeResult, routeRule } from './routing.ts';
 import { commandCard, commandDecision } from './workflow-tools.ts';
-import { digest, editorResult, assistantReply, assistantRequest, publicationCard, publicationDecision, workflowDocument, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, graphRevision, graphStep, publishInput, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey, referenceName } from './workflows.ts';
+import { createProcess } from './process-templates.ts';
+import { digest, editorResult, assistantReply, assistantRequest, publicationCard, publicationDecision, workflowDocument, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, workflowTestStep, workflowBlock, graphRevision, graphStep, publishInput, removeDraft, removeResult, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey, referenceName } from './workflows.ts';
 import { executionMode, runStatus, runPriority, processEvent } from './execution.ts';
 import { deploymentMode, teamApprovalContent, teamEnrollInput, teamOverview, deploymentView } from './team-core.ts';
 import { issueComment, issueCommentDecision, issueCommentRequest } from './issue-comments.ts';
@@ -312,6 +313,7 @@ export type InboxDecision = z.infer<typeof decision>;
 const workflow = z.strictObject({
   id, name: text, draft: z.boolean(),
   state: z.enum(['loading', 'active', 'lastValid', 'unavailable', 'invalid', 'offline']),
+  blocked: workflowBlock.optional(),
 });
 export type WorkflowSummary = z.infer<typeof workflow>;
 const watchSession = z.strictObject({ generation: z.int().nonnegative() });
@@ -441,6 +443,10 @@ export const requests = {
   'runs.control': { args: z.tuple([queueControl]), result: done },
   'runs.list': { args: none, result: z.array(runSummary).max(100) },
   'runs.get': { args: z.tuple([runId]), result: runDetail },
+  /** The runs of one process, newest first (S8-11); `runs.list` holds the last hundred of all. */
+  'runs.recent': { args: z.tuple([z.strictObject({ workflowId, limit: z.int().min(1).max(100) })]), result: z.array(runSummary).max(100) },
+  /** The whole answer of a block: `summary` of the step is its first 500 characters. Null when there is none, or it is not for this account. */
+  'runs.output': { args: z.tuple([z.strictObject({ runId, stepId: runId })]), result: z.string().max(65_536).nullable() },
   /** The merge request of a run in the browser; the core takes the address from its own receipt (S6-17.4). */
   'runs.openMergeRequest': { args: z.tuple([runId]), result: done },
   'runs.cancel': { args: z.tuple([runId]), result: done },
@@ -495,6 +501,9 @@ export const requests = {
   'workflows.get': { args: z.tuple([editableWorkflowId]), result: workflowRecord },
   'workflows.version': { args: z.tuple([revisionRef]), result: versionedWorkflow },
   'workflows.restore': { args: z.tuple([restoreDraft]), result: versionedWorkflow },
+  /** A new draft from a template or a copy; the core gives it a free id and name (S8-11). */
+  'workflows.create': { args: z.tuple([createProcess]), result: versionedWorkflow },
+  'workflows.remove': { args: z.tuple([removeDraft]), result: removeResult },
   'workflows.saveDraft': { args: z.tuple([saveDraftInput]), result: versionedWorkflow },
   'workflows.retryDeployment': { args: z.tuple([editableWorkflowId]), result: done },
   'workflows.validate': { args: z.tuple([workflowDocument]), result: workflowValidation },
@@ -588,6 +597,7 @@ export const events = {
   'schedules.changed': done,
   'rules.changed': routeRule,
   'workflows.changed': workflow,
+  'workflows.testStep': workflowTestStep,
   'runs.changed': runSummary,
   'runs.capacity': done,
   'run.step': z.strictObject({ runId, stepId: runId, status: runStatus }),

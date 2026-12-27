@@ -54,7 +54,7 @@ it('validates the entire ordered path and disallows back edges, unused nodes and
   expect(workflowDocument.safeParse(data).success).toBe(false);
 });
 it('rejects expressions, credentials and incorrect step bindings', () => {
-  for (const prompt of ['={{ $env.PATH }}', '${secret:example}', 'password=example', '{"password":"sample"}', '%22password%22%3A%22sample%22', 'Bearer example', 'https://test.invalid']) {
+  for (const prompt of ['={{ $env.PATH }}', '${secret:example}', 'password=example', '{"password":"sample"}', '%22password%22%3A%22sample%22', 'Bearer example', 'http://test.invalid', 'https://user@test.invalid']) {
     const data = graph();
     Object.assign(data.nodes[1]!.parameters, { prompt });
     expect(workflowDocument.safeParse(data).success).toBe(false);

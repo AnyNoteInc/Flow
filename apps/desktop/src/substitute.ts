@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import {
-  isDailyMail, workflowDocument, type ProcessEvent, type RoutedEvent, type ServiceConnection, type SourceKind, type WorkflowDocument, type WorkflowValidation,
+  isDailyMail, mailSource, workflowDocument, type ProcessEvent, type RoutedEvent, type ServiceConnection, type SourceKind, type WorkflowDocument, type WorkflowValidation,
 } from '@flow/shared';
+import type { Letters } from './company-summary';
 import { companyWait } from './reply-wait';
 import { firstDate } from './schedules';
 
@@ -23,6 +24,11 @@ export const dailyMailPreview = {
 } as const;
 export const dailyMailFixture = createHash('sha256').update(JSON.stringify(dailyMailPreview)).digest('hex');
 
+const substituteLetters = [
+  '2026-05-15 10:20 МСК · Анна (учебное письмо) · План встречи — Просит согласовать повестку до 16 мая.',
+  '2026-05-15 12:05 МСК · Игорь (учебное письмо) · Договор с подрядчиком — Правки внесены, до 18 мая нужна ваша подпись.',
+  '2026-05-15 16:40 МСК · Рассылка (учебное письмо) · Новости отдела — Итоги недели, действий не требуется.',
+];
 const kinds: Record<SourceKind, { type: string; state: string; level?: ProcessEvent['level'] }> = {
   sentry: { type: 'issue.created', state: 'unresolved', level: 'error' },
   gitlab: { type: 'mr.comment', state: 'opened' },
@@ -47,7 +53,9 @@ export function substituteData(graph: WorkflowDocument, now: () => number = Date
       title: 'Тестовое событие ' + index + ' · ' + source + ' · ' + project, time: time(index * 10),
     })).filter(item => Date.parse(item.time) >= since);
   }
-  return { run: { event }, recent };
+  // S8-11: a check never opens the mailbox. Its letters are made up, and so is their date.
+  const letters: Letters = { check() {}, read: async () => ({ summary: 'Учебных писем — ' + substituteLetters.length, text: substituteLetters.join('\n') }) };
+  return { run: { event }, recent, ...(mailSource(graph) && { letters }) };
 }
 
 /**

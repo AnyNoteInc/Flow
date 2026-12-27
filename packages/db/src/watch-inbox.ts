@@ -20,9 +20,9 @@ function parse(row: Row) {
   return watchCard.parse({ ...snapshot, digest: hash(JSON.stringify(snapshot)) });
 }
 
-export function watchInbox(db: Database.Database, mode: ExecutionMode, rights: (workflow: string) => string) {
+export function watchInbox(db: Database.Database, mode: ExecutionMode, rights: (workflow: string, revision?: number) => string) {
   function insert(hit: WatchHit) {
-    const launch = hit.action.kind === 'run' ? { runId: randomUUID(), rights: rights(hit.action.id) } : undefined;
+    const launch = hit.action.kind === 'run' ? { runId: randomUUID(), rights: rights(hit.action.id, hit.action.version.revision) } : undefined;
     db.prepare(`INSERT INTO runtime.inbox_items(id,mode,title,status,created_at,content) VALUES(?,?,?,'pending',?,?)`)
       .run(hit.id, mode, hit.target, Date.parse(hit.at), JSON.stringify({ kind: 'watch', hit, launch }));
   }

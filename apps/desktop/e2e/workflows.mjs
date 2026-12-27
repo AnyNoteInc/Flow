@@ -64,7 +64,7 @@ test('the workflow canvas separates the built-in topology, unsaved edits and dur
     await page.getByText(/Черновик изменён в другом окне/).waitFor();
     assert.equal(await field('Инструкция').inputValue(), 'Моя правка');
     await button('Сохранить').click();
-    await page.getByText(/Не удалось записать черновик/).waitFor();
+    await page.getByText(/Черновик изменён в другом месте/).waitFor();
     await button('Загрузить с диска').click();
     await page.getByText(/second · Версия 4/).waitFor();
     await page.evaluate(async () => {

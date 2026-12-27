@@ -108,6 +108,12 @@ it('finds a letter read after its day was summarized, for a week', async () => {
   expect(find.mock.calls.map(([{ after, before }]) => [after, before])).toEqual([['2026-12-20', '2026-12-22'], ['2026-12-14', '2026-12-21']]);
 });
 
+it('searches no further than the period when the process asks for no more (S8-11)', async () => {
+  const find = vi.fn<typeof searchReadInbox>().mockResolvedValue({ messages: [row], partial: false });
+  await exchangeMail('/', () => false, '/', find).search(window, new AbortController().signal, () => true, undefined, 0);
+  expect(find.mock.calls.map(([{ after, before }]) => [after, before])).toEqual([['2026-12-20', '2026-12-22']]);
+});
+
 it('keeps the last day when the search of the earlier days fails, but not after a withdrawal', async () => {
   await expect(lookup(async () => { throw new Error('timeout'); }).result()).resolves.toMatchObject({ complete: false, items: [{ subject: row.subject }] });
   const quiet = vi.fn<typeof searchReadInbox>().mockResolvedValueOnce({ messages: [], partial: false }).mockRejectedValueOnce(new Error('timeout'));

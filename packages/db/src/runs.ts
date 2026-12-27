@@ -17,6 +17,8 @@ type RunRow = Omit<RunSummary, 'event' | 'createdAt' | 'startedAt' | 'finishedAt
   retry: string | null; revision: number | null; digest: string | null; event: string; createdAt: number; startedAt: number | null; finishedAt: number | null;
 };
 type StepRow = Omit<RunStep, 'startedAt' | 'finishedAt' | 'nodeId'> & { nodeId: string | null; startedAt: number; finishedAt: number | null };
+/** What a step reports. `output` is the whole answer, `owner` the only account that may read it (S8-11). */
+export type StepReport = Partial<Pick<RunStep, 'model' | 'threadId' | 'summary'>> & { output?: string; owner?: string };
 type Binding = { executionId: string | null; workflow: string | null };
 const date = (time: number | null) => time === null ? null : new Date(time).toISOString();
 function parseRun(row: RunRow) {
@@ -55,11 +57,12 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
       AND run_id IN (SELECT id FROM runtime.runs WHERE mode=?)`).get(id, mode);
     return row && parseStep(row);
   }
-  function setStep(id: string, status: RunStep['status'], meta: Partial<Pick<RunStep, 'model' | 'threadId' | 'summary'>> = {}) {
+  function setStep(id: string, status: RunStep['status'], meta: StepReport = {}) {
     const row = db.prepare(`UPDATE runtime.steps SET status=?, finished_at=?, model=?, thread_id=?, summary=?
       WHERE id=? AND status IN ('running','waiting') AND run_id IN (SELECT id FROM runtime.runs WHERE mode=?)`)
       .run(status, status === 'waiting' ? null : Date.now(), meta.model ?? null, meta.threadId ?? null, meta.summary ?? null, id, mode);
     if (!row.changes) throw new Error('Unexpected step state');
+    if (meta.output) db.prepare('INSERT INTO runtime.step_outputs(step_id,output,owner) VALUES (?,?,?)').run(id, meta.output, meta.owner ?? null);
     return parseStep(db.prepare<[string], StepRow>(stepSelect + ' WHERE id=?').get(id)!);
   }
   return {
@@ -75,8 +78,9 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
           RETURNING id,event_id`).all(now, mode, before) as { id: string; event_id: string }[];
         if (!ids.length) return 0;
         const clear = db.prepare('UPDATE runtime.steps SET summary=NULL WHERE run_id=?');
+        const drop = db.prepare('DELETE FROM runtime.step_outputs WHERE step_id IN (SELECT id FROM runtime.steps WHERE run_id=?)');
         const hide = db.prepare(`UPDATE runtime.events SET payload=json_set(payload,'$.title','История удалена') WHERE id=?`);
-        for (const row of ids) { clear.run(row.id); hide.run(row.event_id); }
+        for (const row of ids) { clear.run(row.id); drop.run(row.id); hide.run(row.event_id); }
         db.prepare('INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,?,?,?,?)')
           .run(now, 'system', 'retention.prune', mode, JSON.stringify([before, ids.length]));
         return ids.length;
@@ -96,6 +100,19 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
       const rows = db.prepare<unknown[], RunRow>(
         select + ' WHERE (? IS NULL OR r.workflow_id=?) AND (? IS NULL OR r.status=?)' + visibleRun + ' ORDER BY r.rowid DESC LIMIT ?');
       return rows.all(mode, workflow ?? null, workflow ?? null, status ?? null, status ?? null, limit).map(parseRun);
+    },
+    /** The whole answer of a step of this run. A text from somebody's mailbox is there only for its owner. */
+    output(id: string, stepId: string, owner?: string) {
+      return db.prepare<unknown[], string>(`SELECT o.output FROM runtime.step_outputs o JOIN runtime.steps s ON s.id=o.step_id
+        JOIN runtime.runs r ON r.id=s.run_id WHERE r.id=? AND r.mode=? AND s.id=? AND (o.owner IS NULL OR o.owner=?)`)
+        .pluck().get(runId.parse(id), mode, runId.parse(stepId), owner ?? null);
+    },
+    /** What one block gave this owner in the completed runs of its process since a moment, newest first. */
+    outputs(workflow: string, node: string, since: number, owner: string) {
+      return db.prepare<unknown[], { time: number; output: string }>(`SELECT s.started_at AS time, o.output FROM runtime.step_outputs o
+        JOIN runtime.steps s ON s.id=o.step_id JOIN runtime.runs r ON r.id=s.run_id
+        WHERE r.mode=? AND r.workflow_id=? AND r.status='completed' AND s.node_id=? AND s.started_at>=? AND o.owner=? ORDER BY s.started_at DESC`)
+        .all(mode, workflow, node, since, owner);
     },
     detail: (id: string) => runDetail.parse({ ...get(id), steps: steps(id),
       controlRevision: db.prepare('SELECT control_revision FROM runtime.runs WHERE id=? AND mode=?').pluck().get(id, mode) }),
@@ -177,7 +194,7 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
         return activeStep(id)!;
       }).immediate();
     },
-    complete(stepId: string, meta?: Partial<Pick<RunStep, 'model' | 'threadId' | 'summary'>>) {
+    complete(stepId: string, meta?: StepReport) {
       return db.transaction(() => {
         if (meta?.threadId && db.prepare(`SELECT 1 FROM runtime.steps s JOIN runtime.runs r ON s.run_id=r.id
           WHERE s.thread_id=? AND r.mode=? AND s.run_id<>(SELECT run_id FROM runtime.steps WHERE id=?) LIMIT 1`)
@@ -202,7 +219,7 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
         return setStep(step.id, 'completed', { summary: outcome === 'reply' ? 'Получен ответ в MR' : 'Срок истёк без ответа' });
       }).immediate();
     },
-    resume(id: string, meta?: Partial<Pick<RunStep, 'model' | 'threadId' | 'summary'>>) {
+    resume(id: string, meta?: StepReport) {
       return db.transaction(() => {
         const step = activeStep(id);
         if ((step?.kind !== 'approval' && step?.kind !== 'permission' && step?.kind !== 'browser') || step.status !== 'waiting')

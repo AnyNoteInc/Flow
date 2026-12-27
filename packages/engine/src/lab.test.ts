@@ -1,9 +1,9 @@
 import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { connectSteps, summaryGraph } from '@flow/shared';
-import { draftGraph, graphNodes, withLab } from './lab.js';
+import { draftGraph, draftSeconds, executeDraft, graphNodes, withLab } from './lab.js';
 import { cleanLabs, ephemeralProfile } from './profile.js';
 
 let home: string;
@@ -53,6 +53,21 @@ it('allows only generated trigger parameters and projected node IDs to cross int
   expect(draft.nodes.slice(1).map(n => n.id)).toEqual(graph.nodes.map(n => n.id));
   expect(JSON.stringify(draft)).not.toMatch(/example|сводк|Сгруппируй|channel|prompt|connection":/);
   expect(() => draftGraph({ ...graph, nodes: [{ ...graph.nodes[0], type: 'code' } as never] })).toThrow();
+});
+
+it('gives every agent of a checked process its time, within the hour n8n allows', async () => {
+  const graph = summaryGraph('sample', 'example', 'channel');
+  const agents = (count: number) => {
+    const [source, agent, message] = graph.nodes;
+    const nodes = [source!, ...Array.from({ length: count }, (_, i) => ({ ...agent!, id: 'agent-' + i, name: 'Агент ' + i })), message!];
+    return { ...graph, nodes, connections: connectSteps(nodes) };
+  };
+  expect([0, 1, 3, 20].map(count => draftSeconds(agents(count)))).toEqual([60, 360, 960, 3600]);
+  const testTool = vi.fn(async () => ({ status: 'success', executionId: '7' }));
+  const api = { request: async () => ({ id: 'copy', active: false }), allowTestWorkflow: async () => {}, testTool };
+  await executeDraft(api, graph, 'run', vi.fn());
+  // The answer is awaited a little longer than the check may take, so that n8n itself reports the timeout.
+  expect(testTool).toHaveBeenCalledExactlyOnceWith('test_workflow', expect.objectContaining({ workflowId: 'copy', timeout: 360 }), 370_000);
 });
 
 it('projects a browser step without its site, task or sign-in', () => {

@@ -161,13 +161,13 @@ export class N8nApi {
       { workflowIds: [workflowId], availableInMCP: true }));
   }
 
-  async #rpc(method: string, params: unknown) {
+  async #rpc(method: string, params: unknown, wait = 35_000) {
     const id = ++this.#next;
     if (!this.#testKey) throw new Error('Missing local MCP connection');
     const response = await this.#send('POST', '/mcp-server/http', {
       accept: 'application/json, text/event-stream', authorization: 'Bearer ' + this.#testKey,
       'mcp-protocol-version': '2025-06-18',
-    }, { jsonrpc: '2.0', id, method, params }, 35_000);
+    }, { jsonrpc: '2.0', id, method, params }, wait);
     const body = await readBody(response);
     const message = body.startsWith('{') ? JSON.parse(body) :
       body.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => JSON.parse(line.slice(5))).find(item => item.id === id);
@@ -176,7 +176,7 @@ export class N8nApi {
   }
 
   async testTool(name: 'test_workflow' | 'search_nodes' | 'get_node_types' | 'validate_node_config' | 'get_workflow_versions_diff',
-    args: Record<string, unknown>): Promise<unknown> {
+    args: Record<string, unknown>, wait?: number): Promise<unknown> {
     if (!this.#testSession) throw new Error('Test tools disabled');
     if (!this.#testKey) {
       const response = await this.#send('GET', '/rest/mcp/api-key', this.#testSession);
@@ -186,7 +186,7 @@ export class N8nApi {
       });
       if (!setup.capabilities?.tools) throw new Error('Unsupported MCP');
     }
-    const result = await this.#rpc('tools/call', { name, arguments: args });
+    const result = await this.#rpc('tools/call', { name, arguments: args }, wait);
     if (result.isError || !result.structuredContent) throw new Error('Local tool failed');
     return result.structuredContent;
   }

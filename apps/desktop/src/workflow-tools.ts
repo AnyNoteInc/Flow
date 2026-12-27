@@ -35,6 +35,7 @@ export function workflowTools(options: Options): ToolCatalog {
     ctx.check();
     // Before a card is made: a person must not be asked to approve what cannot be saved.
     if (usesRemovedSteps(graph)) throw new Error('Removed steps');
+    firstDate(graph.trigger);
     if (ctx.decision === 'ask') return options.commands.draft(tool, graph, expected, ctx);
     const value = catalog.save({ graph, expected }, author(tool, ctx));
     options.saved(value);
@@ -70,7 +71,6 @@ export function workflowTools(options: Options): ToolCatalog {
   add('workflow_triggers', 'Изменить способ запуска в черновике. Для активации потребуется публикация', ({ id, version, trigger }, ctx) => {
     const draft = catalog.get(id).draft;
     if (!draft || !sameRevision(draft, version)) throw new Error('Stale trigger');
-    firstDate(trigger);
     return save('workflow_triggers', ctx, withTrigger(draft.graph,trigger), version);
   }, true);
   add('workflow_validate', 'Проверить схему без сохранения', async ({ graph }, ctx) => {

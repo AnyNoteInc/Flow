@@ -1,11 +1,12 @@
 import { join } from 'node:path';
 import { z } from 'zod';
-import type { WorkflowDocument } from '@flow/shared';
+import { stepCatalog, type WorkflowDocument } from '@flow/shared';
 import type { N8nApi } from './api.js';
 import type { Runtime } from './sidecar.js';
 import { draftGraph, withLab } from './lab.js';
 
 const entries = [
+  { id: 'letters', label: 'Письма', type: 'CUSTOM.flowStep', operation: 'collect', editable: true },
   { id: 'agent', label: 'Агент Codex', type: 'CUSTOM.flowStep', operation: 'agent', editable: true },
   { id: 'collect', label: 'Сбор ошибок Sentry', type: 'CUSTOM.flowStep', operation: 'collect', editable: true },
   { id: 'draft', label: 'Черновик', type: 'CUSTOM.flowStep', operation: 'compose', editable: true },
@@ -48,7 +49,8 @@ export function graphInspection(home: string, runtime: () => Runtime | undefined
       if (!item) throw new Error('Unknown node');
       const verified = await query(signal, async api => z.object({ definitions: z.string() }).parse(
         await api.testTool('get_node_types', { nodeIds: [{ nodeId: item.type }] })).definitions.includes(item.type));
-      return { item, example: { operation: item.operation }, limited: !verified };
+      const about = Object.entries(stepCatalog).find(([type]) => type === item.id)?.[1];
+      return { item, example: { operation: item.operation }, limited: !verified, ...(about && { about }) };
     },
     validate(graph: WorkflowDocument, signal: AbortSignal) {
       return query(signal, async api => {

@@ -60,6 +60,21 @@ it('deduplicates atomically, enforces the slot limit, and respects priority and 
   expect(queue.enqueue('sentry-fix', input('bad')).created).toBe(true);
 });
 
+it('keeps the whole answer of a step beside its first 500 characters, both without secrets (S8-11)', async () => {
+  const report = 'Итог по PAY-241. '.repeat(200) + 'Authorization: Bearer abcdefgh1234567890';
+  await queue.close();
+  queue = createRunQueue({ slots: 1, store: storage.runs, interval: 60_000,
+    execute: async ({ run }) => ({ result: { runId: run.id, outcome: 'next' }, meta: { summary: report, output: report } }) });
+  queue.connect(client, available);
+  const { run } = queue.enqueue('sentry-fix', input('1'));
+  await queue.perform({ runId: run.id, executionId: '1', kind: 'checkout' });
+  const step = storage.runs.detail(run.id).steps.at(-1)!;
+  expect(step.summary).toBe(report.slice(0, 500));
+  const output = storage.runs.output(run.id, step.id)!;
+  expect(output.startsWith(report.slice(0, 3000))).toBe(true);
+  expect(output).not.toContain('abcdefgh1234567890');
+});
+
 it('accepts only a callback bound to the active execution and reconciles after an engine crash', async () => {
   const steps: RunStep[] = [];
   queue.events.on('step', step => steps.push(step));

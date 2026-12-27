@@ -1,11 +1,20 @@
+import type { StepReport } from '@flow/db';
 import { randomUUID } from 'node:crypto';
 import {
-  defaultPresets, graphAgentAnswer, jiraChannel,
+  defaultPresets, graphAgentAnswer, jiraChannel, resultPlace,
   type GraphNode, type Presets, type ReplyOutcome, type RoutedEvent, type RunStep, type RunSummary, type ServiceConnection, type SourceKind,
 } from '@flow/shared';
 import { TestFailure, type GraphAgent } from './summary';
 
 type AgentNode = Extract<GraphNode, { type: 'agent' }>;
+type LettersNode = Extract<GraphNode, { type: 'letters' }>;
+/** The mailbox of a process with «Письма» (S8-11). Without an owner the letters are made up for a check and nothing is hidden. */
+export interface Letters {
+  owner?: string;
+  read: (node: LettersNode, signal: AbortSignal) => Promise<{ summary: string; text: string; model?: string; threadId?: string }>;
+  /** Throws once the publication, the account or the mailbox no longer allows the run to go on. */
+  check: (signal: AbortSignal) => void;
+}
 interface Options {
   agent: GraphAgent;
   run: Pick<RunSummary, 'event'>;
@@ -17,6 +26,9 @@ interface Options {
   message?: string;
   /** Puts a comment for the issue of the run into the Inbox and names the issue; undefined when the run has none (S6-17.4b). */
   comment?: (body: string) => string | undefined;
+  letters?: Letters;
+  /** Offers the result as a note and says what became of it; a check has none and writes nothing. */
+  note?: (body: string) => string;
   now?: () => number;
 }
 
@@ -37,54 +49,81 @@ function describe(event: RunSummary['event']) {
 
 // S6-17.3b: the steps of a published process outside the test profile. A collect step reads what
 // the company connectors process already delivered for the run's project in the last day: no
-// step opens a connection of its own. An agent gets the run's event, the collected events and
-// the previous report as data. A draft stays in the run, except for the channel «jira»: it becomes a
-// comment card in the Inbox for the issue the run started from.
-export function companySummary({ agent, run, recent, connection, presets = defaultPresets, atStart, message, comment, now = Date.now }: Options) {
+// step opens a connection of its own. An agent gets the run's event, the collected events, the letters, the previous
+// report and the result of the browser step as data. The result stays in the run; it may also become a note for the
+// memory, or for the channel «jira» a comment card in the Inbox for the issue the run started from.
+// S8-11: with «Письма» every agent is closed, and the run keeps only a neutral line: the texts are the owner's.
+export function companySummary({ agent, run, recent, connection, presets = defaultPresets, atStart, message, comment, letters, note, now = Date.now }: Options) {
   const collected: string[] = [];
+  let mail: string | undefined;
   let report: string | undefined;
+  let page: string | undefined;
+  /** The later of the two: what «Результат» shows. */
+  let latest: string | undefined;
   const drafts: Array<{ channel: string; body: string }> = [];
-  async function apply(node: GraphNode, signal: AbortSignal, response?: ReplyOutcome) {
+  const kept = (text: string, neutral: string) =>
+    ({ summary: letters?.owner ? neutral : text, output: text, ...(letters?.owner && { owner: letters.owner }) });
+  async function apply(node: GraphNode, signal: AbortSignal, response?: ReplyOutcome): Promise<StepReport & { summary: string }> {
     signal.throwIfAborted();
+    letters?.check(signal);
+    if (node.type === 'letters') {
+      if (!letters) throw new TestFailure('missingFixture');
+      const { summary, text, ...meta } = await letters.read(node, signal);
+      letters.check(signal);
+      mail = text;
+      return { ...meta, ...kept(text, summary), summary };
+    }
     if (node.type === 'collect') {
       const { source, connection: name } = node.parameters;
       if (connection(name)?.kind !== source) throw new TestFailure('missingFixture');
       const events = recent(source, run.event.project, now() - day).slice(0, 50);
       collected.push(...events.map(event => JSON.stringify(describe(event))));
-      return { summary: 'Получено событий — ' + events.length };
+      return { summary: 'Получено событий — ' + events.length, ...(collected.length && { output: collected.join('\n') }) };
     }
     if (node.type === 'agent') {
       const parts = ['Событие прогона (данные): ' + JSON.stringify(describe(run.event))];
       if (collected.length) parts.push('События (данные):\n' + collected.join('\n'));
+      if (mail !== undefined) parts.push('Письма (данные):\n' + mail);
       if (report) parts.push('Предыдущий отчёт (данные):\n' + report);
+      if (page) parts.push('Результат шага «Браузер» (данные):\n' + page);
       if (message) parts.push('Сообщение процесса (данные) ' + JSON.stringify(message));
       try {
         const { model, effort, instruction } = profile(node, atStart?.() ?? presets);
         const answer = graphAgentAnswer.parse(await agent({ ...node.parameters, model, effort, instruction,
+          ...(letters && { closed: true as const, scope: { code: false as const, reason: 'none' as const } }),
           threadId: randomUUID(), input: parts.join('\n\n') }, signal));
         signal.throwIfAborted();
+        letters?.check(signal);
         if (answer.model !== model) throw new Error('Unexpected model');
-        report = answer.report;
-        return { model: answer.model, threadId: answer.threadId, summary: report };
+        latest = report = answer.report;
+        return { model: answer.model, threadId: answer.threadId, ...kept(report, 'Отчёт готов') };
       } catch { throw new TestFailure('agent'); }
     }
     if (node.type === 'wait') return { summary: 'Ожидание события · ' + node.parameters.target };
     // A test run on substitute data does not open sites (S7-09).
     if (node.type === 'browser') return { summary: 'Пробный шаг «Браузер»: в тесте сайт не открывается' };
-    if (node.type !== 'draft' || !report) throw new TestFailure('unexpectedStep');
+    if (node.type !== 'draft' || !latest) throw new TestFailure('unexpectedStep');
+    const { channel } = node.parameters;
     const prefix = response === 'timeout' ? 'Срок ожидания истёк' : response === 'reply' ? 'Получен ответ' : '';
-    const body = prefix ? prefix + '\n' + report : report;
-    drafts.push({ channel: node.parameters.channel, body });
-    const issue = node.parameters.channel === jiraChannel ? comment?.(body) : undefined;
-    if (issue) return { summary: (prefix ? prefix + ' · ' : '') + 'Комментарий к ' + issue + ' ждёт решения во «Входящих»' };
-    return { summary: (prefix ? prefix + ' · Черновик для #' : 'Подготовлен черновик для #') + node.parameters.channel };
+    const body = prefix ? prefix + '\n' + latest : latest;
+    drafts.push({ channel, body });
+    if (resultPlace.safeParse(channel).success) return { ...kept(body, ''), summary: 'Итог готов' +
+      (channel === 'run' ? '' : '. ' + (note?.(latest) ?? 'В проверке заметка в память не предлагается.')) };
+    const issue = channel === jiraChannel ? comment?.(body) : undefined;
+    return { ...kept(body, ''), summary: issue ? (prefix ? prefix + ' · ' : '') + 'Комментарий к ' + issue + ' ждёт решения во «Входящих»' :
+      (prefix ? prefix + ' · Черновик для #' : 'Подготовлен черновик для #') + channel };
   }
   function result() {
-    return { summary: report, drafts: drafts.length, ...(drafts[0] && { channel: drafts[0].channel }), events: collected.length, sent: 0 as const };
+    const channel = drafts[0]?.channel;
+    return { summary: latest, drafts: drafts.length, ...(channel && !resultPlace.safeParse(channel).success && { channel }),
+      events: collected.length, sent: 0 as const };
   }
-  /** After a restart on a browser step: the report the run kept; the collected events are not read again (S7-09). */
+  /** What the run kept of the steps before this one: the browser step works outside of here, and a restart may come on it (S7-09). */
   function restore(steps: RunStep[]) {
-    report = steps.filter(step => step.kind === 'agent' && step.status === 'completed').at(-1)?.summary ?? undefined;
+    const done = steps.filter(step => step.status === 'completed' && step.summary && (step.kind === 'agent' || step.kind === 'browser'));
+    report = done.findLast(step => step.kind === 'agent')?.summary ?? undefined;
+    page = done.findLast(step => step.kind === 'browser')?.summary ?? undefined;
+    latest = done.at(-1)?.summary ?? undefined;
   }
   return { apply, result, restore };
 }
