@@ -1,4 +1,4 @@
-import type { FileArea, SettingsGroup } from '@flow/shared'
+import type { FileArea, SettingsGroup, ToolRole } from '@flow/shared'
 import { Bot, Brain, Database, Download, Eye, Monitor, Palette, Puzzle, ShieldCheck, Sparkle, Spline } from './icons'
 
 // S8-05: saved settings, exports and the team stand still use these three groups. They have no section.
@@ -33,7 +33,7 @@ export const directories: Partial<Record<SettingsSection, FileArea[]>> = {
   agents: ['agents', 'skills'], mcp: ['mcp'], workflows: ['workflows'],
 }
 export const roleNames = { analyst: 'Аналитик', developer: 'Разработчик', reviewer: 'Ревьюер' }
-export const serverRoles = { ...roleNames, chat: 'Чат', assistant: 'Помощник процесса' }
+export const callerNames: Record<ToolRole, string> = { chat: 'Чат', assistant: 'Помощник процесса', ...roleNames }
 export function groupsFor(query: string) {
   const normalize = (text: string) => text.toLowerCase().replaceAll('ё', 'е')
   const terms = normalize(query.trim()).split(/\s+/)

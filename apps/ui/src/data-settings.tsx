@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Button, Option, Select, Switch } from '@flow/design-system'
+import { Button, Notice, Option, Row, Rows, Select, Switch } from '@flow/design-system'
 import { runsForever, standardLimits, type StorageSummary, type WatchLimits } from '@flow/shared'
 import type { SettingProps } from './profile-settings'
 import { RecoverySettings } from './recovery-settings'
 import { ImportSettings, refusals } from './import-settings'
-import { Database, Trash2 } from './icons'
 
 function numbers(options: number[], value: number, unit = '') {
   return [...new Set([...options, value])].sort((a, b) => a - b).map(option =>
@@ -82,34 +81,32 @@ export function DataSettings({ api, busy, change, value, system }: SettingProps)
           <Option value="workspace">workspace/</Option><Option value="workspace-alt">workspace-alt/</Option>
         </Select>
       </label>}
-    <label className="preference-row"><span>Хранение истории прогонов<small>Когда срок пройдёт, прогон исчезнет из списка вместе с отчётами шагов и снимками. Решения и статистика останутся. Старые прогоны убираем при запуске «Потока» и раз в день.</small></span>
+    <label className="preference-row"><span>Хранение истории прогонов<small>Потом прогон исчезнет вместе с отчётами и снимками. Решения и статистика останутся.</small></span>
       <Select disabled={locked} aria-label="Хранение истории прогонов" value={value.runRetentionDays}
         onChange={next => void change('data', { runRetentionDays: Number(next) })}>
         {[...new Set([1, 7, 14, 30, 60, 90, 180, 365, runsForever, value.runRetentionDays ?? runsForever])].sort((a, b) => a - b).map(days =>
           <Option value={days} key={days}>{days === runsForever ? 'Без срока' : days + ' дн.'}</Option>)}
       </Select>
     </label>
-    <h3>Перенос настроек</h3>
-    <div className="preference-row">
-      <span>flow.export.toml<small>Настройки, права и правила одним файлом в папке «Потока». Пароли, согласие на серверы, заметки и история в него не попадают.</small></span>
-      <Button variant="tonal" disabled={locked} onClick={() => void run('export')}>Экспорт всех настроек</Button>
-    </div>
-    <ImportSettings api={api} disabled={locked} refresh={() => { tell(''); refresh(count => count + 1) }} />
-    <h3>Резервное копирование</h3>
-    <div className="preference-row">
-      <span>Настройки flow.db<small>{!info?.lastBackup ? 'Копии сохраняются в backups/.' :
-        'Последняя копия · ' + new Date(info.lastBackup).toLocaleString('ru-RU') + ' · Всего ' + info.backups}</small></span>
-      <Button disabled={locked} variant="tonal" onClick={() => void run('backup')}><Database size={17} />Создать копию</Button>
-    </div>
-    <RecoverySettings key={attempt} api={api} disabled={locked} />
-    {info?.resetAvailable && <div className="preference-note">
-      <strong>Сброс состояния</strong>
-      <p>Удалим чаты, прогоны, карточки «Входящих», журнал решений, статистику и память Codex. Настройки, заметки, процессы, серверы MCP, ветки репозиториев и журналы останутся. Перед сбросом спросим ещё раз, сделаем копию настроек и закроем приложение.</p>
-      <Button className="reset-state" disabled={locked} variant="text"
-        onClick={() => void run('reset')}><Trash2 size={17} />Сбросить состояние</Button>
-    </div>}
+    <Rows title="Перенос на другой компьютер">
+      <Row label="Все настройки одним файлом" hint="Без паролей, заметок, истории и согласия на серверы.">
+        <Button variant="tonal" disabled={locked} onClick={() => void run('export')}>Экспорт всех настроек</Button>
+      </Row>
+      <ImportSettings api={api} disabled={locked} refresh={() => { tell(''); refresh(count => count + 1) }} />
+    </Rows>
+    <Rows title="Копии">
+      <Row label="Копия настроек" hint={info?.lastBackup ? 'Последняя копия · ' + new Date(info.lastBackup).toLocaleString('ru-RU') : 'Копий пока нет.'}>
+        <Button disabled={locked} variant="tonal" onClick={() => void run('backup')}>Создать копию</Button>
+      </Row>
+      <RecoverySettings key={attempt} api={api} disabled={locked} />
+    </Rows>
+    {info?.resetAvailable && <Rows title="Начать заново">
+      <Row label="Сброс состояния" hint="Удалим чаты, прогоны, «Входящие», статистику и память Codex. Настройки, заметки, процессы и серверы останутся. Перед сбросом спросим ещё раз и сделаем копию.">
+        <Button className="reset-state" disabled={locked} variant="text" onClick={() => void run('reset')}>Сбросить состояние</Button>
+      </Row>
+    </Rows>}
     {pending && <p role="status">Выполняем операцию…</p>}
-    {error && <p role="alert">{error}</p>}
-    {note && <p role="status" className="storage-result">{note}</p>}
+    {error && <Notice kind="error">{error}</Notice>}
+    {note && <Notice>{note}</Notice>}
   </>
 }

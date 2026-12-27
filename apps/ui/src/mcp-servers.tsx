@@ -1,21 +1,22 @@
 import { useEffect, useState } from 'react'
-import { Button, Dialog, Empty, Field, ListDetail, Notice, Row, Rows, Textarea } from '@flow/design-system'
-import type { FlowApi, ServerCard, ServerDirectory, ServerDraft, ServerOutcome, ServerReason, ServerToolAccess } from '@flow/shared'
+import { Button, Dialog, Empty, Field, ListDetail, Menu, Notice, Row, Rows, Textarea } from '@flow/design-system'
+import type { AuthStatus, FlowApi, ServerCard, ServerDirectory, ServerDraft, ServerOutcome, ServerReason } from '@flow/shared'
+import { MoreVertical } from './icons'
 import { useOwnerGeneration } from './owner'
-import { serverRoles } from './setting-groups'
+import { callerNames } from './setting-groups'
 import { DetailBlock, UsageList, pickItem, useChosen, useExtensionUsage } from './extension-layout'
+import { ServerTools, useServerRights } from './server-tools'
 import './settings.css'
 
 const statuses: Record<ServerCard['status'], string> = {
   on: 'Включён', off: 'Выключен', new: 'Не включён', changed: 'Изменился', key: 'Нужен ключ', signIn: 'Нужен вход', failed: 'Не отвечает',
 }
-const access: Record<ServerToolAccess, string> = { read: 'Только читает', write: 'Меняет данные', unknown: 'Не сообщает, что делает' }
 /** What happened and what to do next. */
 export const reasons: Record<ServerReason, string> = {
   account: 'Войдите в Codex и повторите.',
   stale: 'Сервер изменился, пока вы решали. Проверьте его параметры и повторите.',
   busy: 'Предыдущее действие с этим сервером ещё не закончилось. Подождите немного.',
-  gateway: 'Служба подключений остановилась. Перезапустите «Поток».',
+  gateway: 'Служба подключений перезапускается. Подождите немного и повторите.',
   declined: 'Вы не подтвердили запуск. Сервер остался выключенным.',
   file: 'Не удалось изменить файл сервера. Проверьте его в папке mcp.',
   name: 'Сервер с таким именем уже есть. Выберите другое имя или замените его.',
@@ -46,6 +47,8 @@ const origins = { user: 'Ваш сервер', 'built-in': 'Встроенный
 const running = (card: ServerCard) => ['on', 'key', 'signIn', 'failed'].includes(card.status)
 const refOf = ({ path, revision, digest }: ServerCard) => ({ path, revision, digest })
 
+/** Stands for all the servers in what the person did last. */
+const all = '*'
 type Refusal = { path?: string; reason: ServerReason; detail?: string }
 type Api = Pick<FlowApi, 'on' | 'mcp'>
 /** Subscribe first, then read; only the latest answer is published. */
@@ -81,12 +84,23 @@ function useServers(api: Api, generation: number) {
 }
 type Servers = ReturnType<typeof useServers>
 
-function KeyForm({ label, disabled, save }: { label?: string; disabled: boolean; save: (value: string) => void }) {
+/** `label` is the name in the file. Without one the person says which header carries the key; almost always it is the usual one. */
+function KeyForm({ label, disabled, save }: { label?: string; disabled: boolean; save: (key: { value: string; label?: string; header?: string }) => void }) {
   const [value, set] = useState('')
-  return <form className="preference-actions" onSubmit={event => { event.preventDefault(); if (value.trim()) { save(value); set('') } }}>
+  const [header, name] = useState('Authorization')
+  const wrong = !label && !/^[A-Za-z][\w-]{0,63}$/.test(header.trim())
+  return <form className="server-key" onSubmit={event => {
+    event.preventDefault()
+    if (!value.trim() || wrong) return
+    save({ value, ...(label ? { label } : { header: header.trim() }) })
+    set('')
+  }}>
     <Field type="password" autoComplete="off" aria-label={label ? 'Ключ ' + label : 'Ключ'} placeholder={label ?? 'Ключ'} value={value} disabled={disabled}
       onChange={event => set(event.target.value)} />
-    <Button type="submit" variant="tonal" disabled={disabled}>Сохранить ключ</Button>
+    <Button type="submit" variant="primary" disabled={disabled || !value.trim() || wrong}>Сохранить ключ</Button>
+    {!label && <details><summary>Другой заголовок</summary>
+      <Field aria-label="Заголовок ключа" aria-invalid={wrong} value={header} disabled={disabled} spellCheck={false} onChange={event => name(event.target.value)} />
+    </details>}
   </form>
 }
 
@@ -94,35 +108,48 @@ function KeyForm({ label, disabled, save }: { label?: string; disabled: boolean;
 export function ServerNotice({ card, refusal }: { card: ServerCard; refusal?: Refusal }) {
   const missing = !card.reason && card.keys.some(key => !key.saved)
   const { reason, detail }: Partial<Refusal> = refusal ?? (missing ? { reason: 'key' } : card)
-  if (!reason) return card.status === 'changed' ? <Notice kind="warning">Команда или адрес изменились. Проверьте их и включите сервер снова.</Notice> : null
+  if (!reason) return card.status === 'changed' ? <Notice kind="warning">Команда или адрес изменились. Включите сервер снова: сначала покажем, что в нём теперь.</Notice> : null
   const asks = ['key', 'signIn', 'declined', 'desktop'].includes(reason)
   return <Notice kind={asks ? 'info' : 'error'}>{reasons[reason]}{detail && <><br /><code>{detail}</code></>}</Notice>
 }
 
+/** One main button for the state the server is in; whatever else can be done stands in the menu. */
 function ServerActions({ api, generation, card, servers, removed }: { api: Api; generation: number; card: ServerCard; servers: Servers; removed: () => void }) {
   const [leaving, leave] = useState(false)
   const input = { ...refOf(card), generation }
   const { mcp } = api
-  const busy = servers.busy.includes(card.path)
+  const busy = servers.busy.includes(card.path), on = running(card), alien = card.reason === 'desktop'
   const act = (run: () => Promise<ServerOutcome>) => servers.act(card.path, run)
+  const connect = () => void act(() => mcp.connect(input))
+  // Switching off waits for nothing, not even for a sign-in in the browser.
+  const off = () => void act(() => mcp.disable(input))
   const missing = card.keys.filter(key => !key.saved)
   const refused = ['key', 'keyFormat', 'rejected'].includes(card.reason ?? '')
-  const labels = missing.length ? missing.map(key => key.label) : refused ? card.keys.length ? card.keys.map(key => key.label) : [undefined] : []
-  if (card.reason === 'desktop') return null
+  const labels = alien ? [] : missing.length ? missing.map(key => key.label) : refused ? card.keys.length ? card.keys.map(key => key.label) : [undefined] : []
+  /** The last key goes on to the connection by itself: the person asked for it by giving the key. */
+  async function save(key: { value: string; label?: string; header?: string }) {
+    const outcome = await act(() => mcp.setKey({ ...input, ...key }))
+    const now = outcome?.ok && outcome.directory.items.find(item => item.path === card.path)
+    if (now && !running(now) && now.keys.every(item => item.saved)) await act(() => mcp.connect({ ...refOf(now), generation }))
+  }
+  const main = alien || labels.length ? undefined :
+    !on ? { label: card.status === 'changed' ? 'Включить снова' : 'Включить', run: connect } :
+    card.status === 'signIn' ? { label: 'Войти', run: () => void act(() => mcp.authenticate({ ...input, action: 'signIn' })) } :
+    card.status === 'failed' ? { label: 'Повторить', run: connect } : undefined
+  const more = [
+    ...(card.status === 'on' ? [{ label: 'Проверить связь', disabled: busy, onSelect: connect }] : []),
+    ...(on && (main || labels.length) ? [{ label: 'Выключить', onSelect: off }] : []),
+    ...(card.signedIn ? [{ label: 'Выйти', disabled: busy, onSelect: () => void act(() => mcp.authenticate({ ...input, action: 'signOut' })) }] : []),
+    ...(card.origin.kind === 'user' ? [{ label: 'Удалить', danger: true, onSelect: () => leave(true) }] : []),
+  ]
   return <>
-    {labels.map(label => <KeyForm key={label ?? ''} label={label} disabled={busy} save={value => void act(() => mcp.setKey({ ...input, value, ...(label && { label }) }))} />)}
+    {labels.map(label => <KeyForm key={label ?? ''} label={label} disabled={busy} save={key => void save(key)} />)}
     <div className="preference-actions">
-      {!running(card) && !missing.length && <Button variant="primary" disabled={busy} onClick={() => void act(() => mcp.connect(input))}>Включить</Button>}
-      {card.status === 'signIn' && <Button variant="primary" disabled={busy} onClick={() => void act(() => mcp.authenticate({ ...input, action: 'signIn' }))}>Войти</Button>}
-      {running(card) && <>
-        {['on', 'failed'].includes(card.status) && <Button disabled={busy} onClick={() => void act(() => mcp.connect(input))}>Проверить</Button>}
-        {/* Switching off waits for nothing, not even for a sign-in in the browser. */}
-        <Button onClick={() => void act(() => mcp.disable(input))}>Выключить</Button>
-      </>}
-      {card.signedIn && <Button variant="text" disabled={busy} onClick={() => void act(() => mcp.authenticate({ ...input, action: 'signOut' }))}>Выйти</Button>}
-      {card.origin.kind === 'user' && <Button variant="text" onClick={() => leave(true)}>Удалить</Button>}
+      {main ? <Button variant="primary" disabled={busy} onClick={main.run}>{main.label}</Button> :
+        on && !labels.length && <Button variant="tonal" onClick={off}>Выключить</Button>}
+      {!!more.length && <Menu label="Ещё" icon={<MoreVertical size={20} />} actions={more} />}
+      {busy && <span className="extension-quiet" role="status">Подключаемся…</span>}
     </div>
-    {busy && <p className="extension-quiet" role="status">Подключаемся…</p>}
     {leaving && <Dialog title={'Удалить сервер «' + card.title + '»?'} onClose={() => leave(false)} actions={<>
       <Button variant="text" onClick={() => leave(false)}>Отмена</Button>
       <Button variant="primary" onClick={() => { leave(false); void act(() => mcp.remove(input)).then(outcome => { if (outcome?.ok) removed() }) }}>Удалить</Button>
@@ -130,27 +157,18 @@ function ServerActions({ api, generation, card, servers, removed }: { api: Api; 
   </>
 }
 
-/** What the server may do, from its file. */
-export function ServerRights({ card }: { card: Pick<ServerCard, 'roles' | 'projects' | 'workflows'> }) {
+/** What the file of the server says: what runs, and where it may be used. */
+export function ServerFacts({ card }: { card: ServerCard }) {
   return <dl className="extension-facts">
-    <dt>Роли</dt><dd>{card.roles.map(role => serverRoles[role]).join(', ') || 'Не выданы'}</dd>
+    <dt>{card.transport === 'http' ? 'Адрес' : 'Команда'}</dt><dd><code>{card.target}</code></dd>
+    {card.folder && <><dt>Папка запуска</dt><dd><code>{card.folder}</code></dd></>}
+    {!!card.variables.length && <><dt>Переменные</dt><dd>{card.variables.join(', ')}</dd></>}
+    <dt>Файл</dt><dd><code>{card.path}</code></dd>
+    <dt>Кому доступен</dt><dd>{card.roles.map(role => callerNames[role]).join(', ') || 'Никому'}</dd>
     {!!card.projects.length && <><dt>Проекты</dt><dd>{card.projects.join(', ')}</dd></>}
     {!!card.workflows.length && <><dt>Процессы</dt><dd>{card.workflows.join(', ')}</dd></>}
+    {!!card.removed.length && <><dt>Больше не предлагает</dt><dd>{card.removed.join(', ')}</dd></>}
   </dl>
-}
-
-export function ServerFacts({ card }: { card: ServerCard }) {
-  return <>
-    <dl className="extension-facts">
-      <dt>{card.transport === 'http' ? 'Адрес' : 'Команда'}</dt><dd><code>{card.target}</code></dd>
-      {card.folder && <><dt>Папка запуска</dt><dd><code>{card.folder}</code></dd></>}
-      {!!card.variables.length && <><dt>Переменные</dt><dd>{card.variables.join(', ')}</dd></>}
-      <dt>Файл</dt><dd><code>{card.path}</code></dd>
-    </dl>
-    {!!card.tools.length && <Rows title="Инструменты">{card.tools.map(tool =>
-      <Row key={tool.name} label={tool.title ?? tool.wire} hint={tool.description || undefined}><span>{tool.unusable ? 'Недоступен агенту' : access[tool.access]}</span></Row>)}</Rows>}
-    {!!card.removed.length && <p className="extension-quiet">Сервер больше не предлагает: {card.removed.join(', ')}.</p>}
-  </>
 }
 
 type Draft = Extract<ServerDraft, { ok: true }>
@@ -216,8 +234,12 @@ function AddServer({ api, generation, servers, close, added }: { api: Api; gener
   </Dialog>
 }
 
+/** Servers the person has never agreed to: the files of an earlier version, or put there by hand. */
+export const untried = (items: readonly ServerCard[]) => items.filter(card => !card.agreed && card.reason !== 'desktop')
+
 function ServersList({ api, generation }: { api: Api; generation: number }) {
   const servers = useServers(api, generation)
+  const rights = useServerRights(api, generation)
   const { usersOf } = useExtensionUsage(generation)
   const [chosen, choose] = useChosen()
   const [adding, add] = useState(false)
@@ -229,8 +251,14 @@ function ServersList({ api, generation }: { api: Api; generation: number }) {
   // An older link names the server itself.
   const card = pickItem(items, items.find(item => item.label === chosen)?.id ?? chosen)?.card
   const plus = <Button variant="tonal" onClick={() => add(true)}>Добавить сервер</Button>
-  return <section aria-label="Внешние MCP-серверы">
+  const waiting = untried(directory.items), together = servers.busy.includes(all)
+  const connectAll = () => void servers.act(all, () => api.mcp.connectAll({ generation, servers: waiting.map(refOf) }))
+  const users = card && usersOf(value => value.servers.find(server => server.name === card.name)?.users)
+  return <section className="mcp-servers" aria-label="Внешние MCP-серверы">
     {directory.errors.map((issue, index) => <Notice key={issue.path + index} kind="error"><code>{issue.path}</code>, строка {issue.line}. {issue.message}</Notice>)}
+    {refusal?.path === all && refusal.reason !== 'declined' && <Notice kind="error">{reasons[refusal.reason]}</Notice>}
+    {(waiting.length > 1 || together) && <Notice action={<Button variant="text" disabled={together} onClick={connectAll}>{together ? 'Включаем…' : 'Включить все'}</Button>}>
+      Ещё не включены: {waiting.length}. Сначала покажем их команды и адреса.</Notice>}
     {!items.length ? <Empty action={plus}>Серверов пока нет.</Empty> :
       <ListDetail label="Серверы" items={items} selected={card?.path} onSelect={choose} actions={plus}>
         {card && <article key={card.path} className="extension-block" aria-label={'Сервер ' + card.title}>
@@ -238,19 +266,23 @@ function ServersList({ api, generation }: { api: Api; generation: number }) {
           {card.origin.kind !== 'user' && <p className="extension-quiet">{origins[card.origin.kind]}{'key' in card.origin && ' ' + card.origin.key}</p>}
           <ServerNotice card={card} refusal={refusal?.path === card.path ? refusal : undefined} />
           <ServerActions api={api} generation={generation} card={card} servers={servers} removed={() => choose('')} />
-          <ServerFacts card={card} />
-          <DetailBlock title="Права"><ServerRights card={card} /></DetailBlock>
-          <DetailBlock title="Кто пользуется">
-            <UsageList users={usersOf(value => value.servers.find(server => server.name === card.name)?.users)} />
-          </DetailBlock>
+          {rights.failed && running(card) && <Notice kind="error" action={<Button variant="text" onClick={rights.retry}>Повторить</Button>}>
+            {rights.failed === 'read' ? 'Не удалось прочитать права инструментов.' : 'Право не изменилось. Проверьте его и повторите.'}</Notice>}
+          <ServerTools card={card} matrix={rights.matrix} busy={rights.busy} edit={change => void rights.edit(card, change)} />
+          <details className="server-about"><summary>Подробности</summary>
+            <ServerFacts card={card} />
+            {users && <DetailBlock title="Кто пользуется"><UsageList users={users} /></DetailBlock>}
+          </details>
         </article>}
       </ListDetail>}
     {adding && <AddServer api={api} generation={generation} servers={servers} close={() => add(false)} added={choose} />}
   </section>
 }
 
-export function McpServers() {
+export function McpServers({ account }: { account?: AuthStatus }) {
   const generation = useOwnerGeneration()
   const api = window.flow
-  return api && generation !== undefined ? <ServersList key={generation} api={api} generation={generation} /> : null
+  if (!api) return null
+  if (generation === undefined) return account && !account.available ? <Empty action={<a href="#/extensions/connections">Войти</a>}>Серверы доступны после входа в Codex.</Empty> : null
+  return <ServersList key={generation} api={api} generation={generation} />
 }

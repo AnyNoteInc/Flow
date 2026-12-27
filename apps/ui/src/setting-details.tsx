@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button } from '@flow/design-system'
-import { internalTool, type ConfigReport, type FileArea, type FlowApi } from '@flow/shared'
+import type { ConfigReport, FileArea, FlowApi } from '@flow/shared'
 import { Download, FolderOpen } from './icons'
 import { directories, type SettingsSection } from './setting-groups'
 
@@ -65,8 +65,7 @@ export function GroupLinks({ group }: { group: SettingsSection }) {
     case 'workflows': return <><p>Условия запуска и правила поступления во «Входящие» задаются в процессах. Изменения расписания требуют одобрения.</p>
       <div className="preference-actions"><a href="#/processes">Процессы и правила</a><a href="#/processes/schedule">Расписание</a>
         <a href="#/overview">Маршрут чата</a><a href="#/inbox">Входящие</a></div></>
-    case 'mcp': return <p>Встроенных инструментов — {internalTool.options.length}. Все вызовы проходят через шлюз «Потока».</p>
-    case 'permissions': return <><p>Публикация процесса, работа в чужом приложении и отправка сообщений требуют вашего решения.</p>
+    case 'permissions': return <><p>Публикация, отправка и удаление всегда ждут вашего решения.</p>
       <a href="#/inbox">Перейти во «Входящие»</a></>
     case 'data': return <a href="#/logs">Открыть журналы</a>
     case 'watches': return <a href="#/watches">Открыть наблюдения</a>

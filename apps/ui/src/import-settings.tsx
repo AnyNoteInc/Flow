@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button, Chip } from '@flow/design-system'
+import { Button, Chip, Row } from '@flow/design-system'
 import type { FlowApi, ImportChoice, ImportGroup, ImportPreview, TransferRefusal } from '@flow/shared'
 import { useOwnerGeneration } from './owner'
 
@@ -69,14 +69,11 @@ function Review({ api, disabled, generation, refresh }: Props & { generation: nu
     }
   }
   return <section className="import-settings" aria-label="Импорт настроек">
-    {!preview ? <div className="preference-row">
-      <span>Импорт из файла<small>Поместите flow.export.toml в папку «Потока». Сначала сравните обе версии.</small></span>
+    {!preview ? <Row label="Импорт из файла" hint="Положите flow.export.toml в папку «Потока». Перед заменой покажем, что изменится.">
       <Button disabled={disabled || busy} variant="tonal" onClick={() => void run('preview')}>Сравнить настройки</Button>
-    </div> : <>
-      <header><h3>Сравнение настроек</h3>
-        <Chip>Формат {preview.format} · {preview.digest.slice(0, 12)}</Chip>
-      </header>
-      <p>Отсутствующие разделы и локальные пути сохранятся. Доверие к серверам и коду нужно подтвердить на этом устройстве. Запуск и публикация процессов не выполняются.</p>
+    </Row> : <>
+      <h3>Сравнение настроек</h3>
+      <p>Чего нет в файле, останется как есть. Серверы нужно будет включить на этом компьютере.</p>
       {preview.warnings.length > 0 && <ul className="import-dependencies">{preview.warnings.map(note => <li key={note}>{note}</li>)}</ul>}
       {preview.changes.length ? <div className="import-diff">
         {[...new Set(preview.changes.map(row => row.group))].map(group =>
@@ -89,7 +86,7 @@ function Review({ api, disabled, generation, refresh }: Props & { generation: nu
               </div>)}
           </section>)}
       </div> : <p>Нет доступных изменений.</p>}
-      <p>Сравнение действительно до {new Date(preview.expiresAt).toLocaleTimeString('ru-RU')}. До применения «Поток» проверит резервную копию.</p>
+      <p>Перед заменой сделаем копию. Сравнение действует до {new Date(preview.expiresAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}.</p>
       <div className="import-controls">
         <Button disabled={busy || disabled} onClick={() => void run('cancel')}>Отмена</Button>
         <Button variant="primary" disabled={busy || disabled || !preview.changes.length} onClick={() => void run('apply')}>Подтвердить импорт</Button>

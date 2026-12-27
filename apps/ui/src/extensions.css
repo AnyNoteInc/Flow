@@ -19,3 +19,25 @@
 }
 .extension-block summary { cursor: pointer; font: var(--label-large); color: var(--primary); }
 .extension-block details[open] summary { margin-bottom: 8px; }
+/* S8-06: a server and its tools. */
+.mcp-servers { display: grid; gap: 16px; min-width: 0; }
+.mcp-servers .extension-block { gap: 16px; }
+.mcp-servers article > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.mcp-servers article > header h3 { flex: 1; min-width: 0; font: var(--title-large); }
+.mcp-servers article > header > span { color: var(--secondary); font: var(--body-medium); }
+.server-key { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.server-key > .flow-field { flex: 1 1 200px; }
+.server-key > details { flex: 1 1 100%; }
+.server-key summary, .server-about > summary { width: fit-content; color: var(--secondary); font: var(--label-large); cursor: pointer; }
+.server-key details > .flow-field { margin-top: 8px; }
+.server-tools { display: grid; gap: 24px; min-width: 0; }
+.server-tools header { display: flex; align-items: center; justify-content: space-between; gap: 8px 24px; min-height: 48px; }
+.server-tools header h3 { color: var(--secondary); font: var(--label-large); }
+.server-tools .flow-row { flex-wrap: nowrap; min-height: 52px; padding-block: 4px; border-top: 1px solid var(--border-light); }
+.server-tools .flow-row > span:first-child { flex: 1; }
+.server-tools .flow-row small > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.server-tools .flow-row > span:last-child:not(:first-child) { flex: none; color: var(--secondary); }
+.server-tools .flow-select { flex: none; width: 152px; min-width: 0; }
+.server-about > summary { display: flex; align-items: center; gap: 8px; min-height: 44px; list-style: none; }
+.server-about > summary::-webkit-details-marker { display: none; }
+.server-about[open] > .extension-facts { margin-block: 8px 16px; }

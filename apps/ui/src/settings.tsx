@@ -5,6 +5,7 @@ import { MemorySettings } from './memory-settings'
 import { ProfileEditor } from './profile-editor'
 import { AgentsTab } from './agents-tab'
 import { AccessPanel, accessGroups } from './access-settings'
+import { McpServers } from './mcp-servers'
 import { ObservationSettings, DataSettings } from './data-settings'
 import { BrowserAccounts, BrowserLogins, BrowserSites } from './browser'
 import { GeneralSettings, RoleSettings } from './profile-settings'
@@ -166,6 +167,7 @@ export function Settings({ values, error, retry, account, initial, start }: Retu
               </label>
             </>
           )}
+          {section.id === 'mcp' && <McpServers account={account} />}
           {accessGroups.includes(section.id) && <AccessPanel group={section.id} value={values[section.id]} {...props} />}
           {section.id === 'watches' && <ObservationSettings value={values.watches} {...props} />}
           {section.id === 'computerUse' && <><BrowserSites /><BrowserAccounts /><BrowserLogins /></>}

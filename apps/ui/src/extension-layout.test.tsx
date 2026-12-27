@@ -3,7 +3,6 @@ import { expect, it, vi } from 'vitest'
 import { extensionUsage, type AccessSettings, type ExtensionUsage, type FlowApi } from '@flow/shared'
 import { DetailBlock, ExtensionLayout, UsageList, chosenId, observeUsage, pickItem, withChosen } from './extension-layout'
 import { AgentsTab, RoleRights } from './agents-tab'
-import { ServerRights } from './mcp-servers'
 import { skillRights } from './skills-tab'
 
 const usage: ExtensionUsage = extensionUsage.parse({
@@ -109,11 +108,7 @@ it('shows the roles in every build, with their rights read only and a link to ch
   expect(rights).not.toMatch(/<select|<button|<input/)
 })
 
-it('names the rights of servers and skills from their files', () => {
-  const html = renderToStaticMarkup(<ServerRights card={{ roles: ['reviewer', 'chat'], projects: [], workflows: ['triage'] }} />)
-  expect(html).toContain('Ревьюер, Чат')
-  expect(html).toContain('>triage<')
-  expect(html).not.toContain('Проекты')
+it('names the rights of skills from their files', () => {
   expect(skillRights({ scripted: false, status: 'plain' })).toBe('Без скриптов')
   expect(skillRights({ scripted: true, status: 'pending' })).toBe('Скрипты · нужно подтверждение')
   expect(skillRights({ scripted: true, status: 'approved' })).toBe('Скрипты · версия подтверждена')

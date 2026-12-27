@@ -55,7 +55,7 @@ export function ToolApproval({ card, generation, onResult }: {
       {review.runId && <a href={'#/processes?run=' + review.runId}>Открыть прогон</a>}</header>
     <h2>{status === 'pending' ? 'Разрешить «' + target.tool + '»?' : target.tool}</h2>
     <p>Куда · <code>{visible(review.endpoint)}</code></p>
-    {review.workflow && <p>Процесс · {review.workflow}{review.project && ' · ' + review.project}</p>}
+    {review.workflow && <p>Процесс · {review.workflow}</p>}
     <div className="decision-draft">{Object.keys(input).length ? Object.entries(input).map(([key, value]) =>
       <p key={key}><strong>{visible(key)}</strong> · {visible(typeof value === 'string' ? value : JSON.stringify(value))}</p>) : <p>Без параметров.</p>}</div>
     {status === 'pending' ? <>
