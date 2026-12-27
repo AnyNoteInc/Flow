@@ -12,7 +12,7 @@ const question = (change: object = {}, meta: object = {}) => ({ threadId: 'threa
   _meta: { codex_approval_kind: 'mcp_tool_call', connector_id: 'computer-use', connector_name: 'Computer Use', tool_name: 'click', tool_title: 'Click',
     tool_params: { app: 'com.apple.mail' }, tool_params_display: [{ name: 'app', display_name: 'App', value: 'Mail' }], riskLevel: 'high', persist: ['always'], ...meta } });
 
-function server(options: { servers?: object[]; opened?: object } = {}) {
+function server(options: { servers?: object[]; opened?: object; together?: object } = {}) {
   let receive!: (raw: unknown) => void;
   const requests: Request[] = [], answers: Request[] = [];
   const transport: Transport = {
@@ -31,7 +31,12 @@ function server(options: { servers?: object[]; opened?: object } = {}) {
       }
       if (method === 'mcpServerStatus/list') return respond({ data: options.servers ?? [runtime] });
       if (method === 'thread/memory/read') return respond({ summary: null });
-      if (method === 'turn/start') return respond({ turn: { id: 'turn', status: 'inProgress' } });
+      if (method === 'turn/start') {
+        respond({ turn: { id: 'turn', status: 'inProgress' } });
+        // One chunk of the pipe: everything in it is handled before the reply reaches the session.
+        if (options.together) queueMicrotask(() => receive({ id: 99, method: 'mcpServer/elicitation/request', params: options.together }));
+        return;
+      }
       if (method === 'thread/unsubscribe') return respond({ status: 'unsubscribed' });
       if (method === 'mcpServer/tool/call') return respond({ content: [{ type: 'text', text: 'state' }] });
       respond({});
@@ -77,6 +82,17 @@ it('opens a chat with the runtime under its own file profile, and questions go t
   expect(params).toMatchObject({ approvalsReviewer: 'user', approvalPolicy: { granular: { mcp_elicitations: true, sandbox_approval: false, rules: false, request_permissions: false, skill_approval: false } },
     config: { default_permissions: 'flow-chat', permissions: { 'flow-chat': { filesystem: profile.rules } }, 'features.plugins': false, 'features.computer_use': false,
       'features.shell_tool': false, 'features.unified_exec': false, web_search: 'disabled' } });
+  finish();
+  expect(await answer).toBe('done');
+});
+
+it.each([
+  ['asks about', 'turn', 'accept', 1],
+  ['refuses for another turn', 'other', 'decline', 0],
+] as const)('%s a call that comes in one chunk with the start of the turn (S8-06)', async (_, turnId, action, times) => {
+  const { answers, decide, finish, answer } = await chat({ together: question({ turnId }) });
+  await vi.waitFor(() => expect(answers).toContainEqual(expect.objectContaining({ id: 99, result: expect.objectContaining({ action }) })));
+  expect(decide).toHaveBeenCalledTimes(times);
   finish();
   expect(await answer).toBe('done');
 });

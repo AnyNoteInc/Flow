@@ -121,7 +121,9 @@ export class CodexSession {
   private async decide({ threadId, turnId, ask }: ComputerPrompt) {
     if (threadId === this.mailThread) return ask.app === 'com.apple.mail' && ask.call === 'get_app_state';
     const turn = this.active.get(threadId);
-    if (!turn?.id || !turn.chat?.ask || !turn.chat.desktop || turn.cancel || turn.terminal || (turnId && turnId !== turn.id)) return false;
+    // The question may come together with the reply that names the turn: like the early messages, it waits for the name.
+    if (turn && !turn.id) await turn.started;
+    if (!turn?.id || this.active.get(threadId) !== turn || !turn.chat?.ask || !turn.chat.desktop || turn.cancel || turn.terminal || (turnId && turnId !== turn.id)) return false;
     const purpose = [...turn.steps.values()].findLast(step => step.server === computerServerName)?.title;
     turn.touch(1);
     try {
