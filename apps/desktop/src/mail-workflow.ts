@@ -73,7 +73,7 @@ export function mailWorkflow(home: string, db: Storage, fixture: MailFixture, re
   let online = false;
   let current: Job | undefined;
   let latest: string | undefined;
-  const matches = (run: RunSummary) => run.workflowId === workflow;
+  const matches = (run: Pick<RunSummary, 'workflowId'>) => run.workflowId === workflow;
   function permitted(run: RunSummary) {
     return online && !!current && run.id === current.id && owner() === current.owner && session() === current.session &&
       sameRevision(run.version, version) && run.event.source === 'manual';

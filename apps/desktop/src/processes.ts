@@ -224,9 +224,9 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     note: (run, plan, report) => proposeResult(db, memories, run, plan, report) }, () => steps, (run, step) => db.runs.output(run, step, account.owner()));
   const mail = replay && catalog?.mailTemplate && QA_MAIL ? mailWorkflow(home, db, QA_MAIL, redactor, memories, graphAgent, () => queue,
     account.owner, account.sessionId, () => { publish('mail.changed', null); publish('memory.changed', null); }) : undefined;
-  /** The built-in mail summary, or a process with the block «Письма» (S8-11). */
+  /** The built-in mail summary, or a process with the block «Письма» (S8-11). The training mailbox keeps no graph of its own. */
   function readsLetters(of: Pick<RunSummary, 'workflowId' | 'version'> | undefined) {
-    return !!of?.version && !!mailSource(db.graphs.get(of.workflowId, of.version.revision).graph);
+    return !!of?.version && !mail?.matches(of) && !!mailSource(db.graphs.get(of.workflowId, of.version.revision).graph);
   }
   function permitted(run: RunSummary):boolean {
     if (readsLetters(run)) return !!digest?.permitted(run);
