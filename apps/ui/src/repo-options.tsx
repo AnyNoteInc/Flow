@@ -10,15 +10,15 @@ const kinds = ['setup', 'build', 'test'] as const
 
 export function OptionsTab({ repo, children }: { repo: Repo; children?: ReactNode }) {
   const { branches: { data, busy, act }, info } = repo
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState<string>()
   return <div className="repo-options">
     <Rows title="Доступ">
       <Switch label="Код не покидает периметр" checked={data?.perimeter ?? true} disabled={!data || busy}
         hint={data?.perimeter ?? true ? 'Codex не видит код этого репозитория. Вы работаете в копиях веток сами.' :
           'В сессии чата в ветке Codex читает и меняет файлы её копии и запускает команды без сети. Коммит и отправка остаются за вами.'}
-        onChange={perimeter => void act(() => api().repos.perimeter({ ...repo.ref, perimeter })).then(value => setFailed(!value))} />
+        onChange={perimeter => void act(() => api().repos.perimeter({ ...repo.ref, perimeter })).then(value => setFailed(refusalOf(value)))} />
     </Rows>
-    {failed && <Notice kind="error">Не удалось сохранить. Попробуйте ещё раз.</Notice>}
+    {failed && <Notice kind="error">{failed}</Notice>}
     {data && <Commands key={repo.node.id} repo={repo} saved={data.commands} />}
     <dl className="repo-facts">
       <dt>Папка</dt><dd><code>{info.place}</code></dd>

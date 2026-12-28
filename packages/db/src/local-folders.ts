@@ -14,6 +14,7 @@ const valid = (row: LocalFolderRow) => localFolderId.safeParse(row.id).success &
  */
 export function localFolderStore(db: Database.Database) {
   const audit = db.prepare("INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,'user','repos.folder',?,?)");
+  const perimeter = db.prepare("INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,'user','repos.local.perimeter',?,?)");
   function list(): LocalFolderRow[] {
     return (db.prepare('SELECT id, path, identity FROM local_folders ORDER BY added_at, id').all() as LocalFolderRow[]).filter(valid);
   }
@@ -33,6 +34,24 @@ export function localFolderStore(db: Database.Database) {
         db.prepare('INSERT INTO local_folders(id,path,identity,added_at) VALUES(?,?,?,?)').run(id, path, digest, Date.now());
         audit.run(Date.now(), id, JSON.stringify(['added']));
         return { id };
+      }).immediate();
+    },
+    /**
+     * The person confirmed another folder at the same path. In one write its identity changes and the perimeter of
+     * every repository in it is on again: another repository may stand at the same place. Nothing changes when the
+     * folder is not the one the person was asked about any more. Returns the repositories.
+     */
+    confirm(row: LocalFolderRow, digest: string): string[] | undefined {
+      if (!identity.test(digest)) throw new Error('Invalid folder');
+      return db.transaction(() => {
+        if (!db.prepare('UPDATE local_folders SET identity=? WHERE id=? AND path=? AND identity=?')
+          .run(digest, localFolderId.parse(row.id), row.path, row.identity).changes) return undefined;
+        const now = Date.now();
+        audit.run(now, row.id, JSON.stringify(['confirmed']));
+        const open = db.prepare('SELECT id FROM local_repositories WHERE folder=? AND perimeter=0').pluck().all(row.id) as string[];
+        db.prepare('UPDATE local_repositories SET perimeter=1 WHERE folder=?').run(row.id);
+        for (const id of open) perimeter.run(now, id, JSON.stringify([true]));
+        return db.prepare('SELECT id FROM local_repositories WHERE folder=?').pluck().all(row.id) as string[];
       }).immediate();
     },
     remove(id: string) {

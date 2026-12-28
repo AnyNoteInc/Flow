@@ -76,17 +76,21 @@ async function folder(path: string, title: string, signal: AbortSignal): Promise
 }
 
 type RepositorySubject = Extract<ObservationSubject, { kind: 'repository' }>;
-export interface LocalRepositories { db: Pick<Storage, 'branches'>; home: string; folders: Pick<LocalFolderHandlers, 'find' | 'inspection'> }
+export interface LocalRepositories { db: Pick<Storage, 'branches'>; home: string; folders: Pick<LocalFolderHandlers, 'find' | 'inspection'>; open: OpenCode }
+type Known = ReturnType<Storage['branches']['find']>;
+/** S7-10: whether the code there may still go to Codex: the flag is off and the very repository it was turned off for is there. */
+export type OpenCode = (repository: NonNullable<Known>) => Promise<boolean>;
+const closedAt = async (known: Known, open: OpenCode) => !known || known.perimeter || !await open(known).catch(() => false);
 /**
  * Whether the code of the repository stays inside: then nothing of it goes to Codex. A repository the person never opened
  * in «Поток» is closed until they say otherwise.
  */
-export async function repositoryPerimeter({ db, folders }: LocalRepositories, { folder, node }: RepositorySubject) {
+export async function repositoryPerimeter({ db, folders, open }: LocalRepositories, { folder, node }: RepositorySubject) {
   const found = await folders.find(folder, node).catch(() => undefined);
-  return !found || (db.branches.find(folder, found.place)?.perimeter ?? true);
+  return !found || closedAt(db.branches.find(folder, found.place), open);
 }
 /** The same for a file or a folder: whether it lies in a repository whose code stays inside, or in one nobody was asked about. */
-export async function placePerimeter({ db }: { db: Pick<Storage, 'branches' | 'folders'> }, path: string) {
+export async function placePerimeter({ db, open }: { db: Pick<Storage, 'branches' | 'folders'>; open: OpenCode }, path: string) {
   let root = path;
   while (!await lstat(join(root, '.git')).then(() => true, () => false)) {
     if (dirname(root) === root) return false;
@@ -94,12 +98,13 @@ export async function placePerimeter({ db }: { db: Pick<Storage, 'branches' | 'f
   }
   const known = db.folders.list().flatMap(folder => {
     const place = relative(folder.path, root);
-    return place === '..' || place.startsWith('../') ? [] : [db.branches.find(folder.id, place)?.perimeter ?? true];
+    return place === '..' || place.startsWith('../') ? [] : [db.branches.find(folder.id, place)];
   });
-  return !known.length || known.includes(true);
+  for (const repository of known) if (await closedAt(repository, open)) return true;
+  return !known.length;
 }
 /** Its branches as git has them on this computer: what is on the server is as old as the person's last fetch. */
-export function localRepositories(options: LocalRepositories) {
+export function localRepositories(options: Pick<LocalRepositories, 'folders'>) {
   return async ({ folder, node, branch }: RepositorySubject): Promise<Reading> => {
     const found = await options.folders.find(folder, node).catch(() => undefined);
     if (!found) throw new ReadRefused('gone');

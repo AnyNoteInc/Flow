@@ -12,7 +12,7 @@ import type { ObservationSubject, ToolPolicy } from '@flow/shared';
 import { seenText } from './browser-reader';
 import { localFolderHandlers } from './local-folders';
 import { namesHost } from './observation-tools';
-import { programAt, localPaths, localRepositories, refusedPlace, repositoryPerimeter } from './watch-local';
+import { programAt, localPaths, localRepositories, placePerimeter, refusedPlace, repositoryPerimeter } from './watch-local';
 import { appReader, maskLines, observationReader, toolReader, type ScheduledOperation } from './watch-read';
 
 const signal = new AbortController().signal, owner = 'a'.repeat(64);
@@ -85,7 +85,7 @@ describe('a repository', () => {
     const added = await folders.handlers['repos.addFolder']({ generation: 1 });
     const node = added.folders[0]!.nodes.find(item => item.kind === 'repository')!;
     const subject = { kind: 'repository' as const, folder: added.folders[0]!.id, node: node.id, name: 'api' };
-    const read = localRepositories({ db, home, folders }), ran = join(base, 'ran');
+    const read = localRepositories({ folders }), ran = join(base, 'ran');
     // A repository may name programs to run. Reading it runs none.
     git('config', 'core.fsmonitor', `touch '${ran}' #`);
     rmSync(ran, { force: true });
@@ -106,7 +106,15 @@ describe('a repository', () => {
     git('status');
     expect(existsSync(ran)).toBe(true);
     // Closed until the person opens it, also when they never worked with it here.
-    expect(await repositoryPerimeter({ db, home, folders }, subject)).toBe(true);
+    let same = true;
+    const asked = { db, home, folders, open: async () => same };
+    const both = async () => [await repositoryPerimeter(asked, subject), await placePerimeter(asked, join(place, 'a.txt'))];
+    expect(await both()).toEqual([true, true]);
+    db.branches.setPerimeter(db.branches.ensure(subject.folder, 'api').id, false);
+    expect(await both()).toEqual([false, false]);
+    // The flag was turned off for the repository that stood here before.
+    same = false;
+    expect(await both()).toEqual([true, true]);
   });
 });
 

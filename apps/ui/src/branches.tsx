@@ -28,6 +28,7 @@ const refusals: Record<BranchRefusal, string> = {
   partial: 'В вашей папке репозиторий скачан не целиком. Скачайте недостающее в своём Git и попробуйте ещё раз.',
   time: 'Git не успел закончить. Попробуйте ещё раз.',
   secret: 'Похоже, в команде есть токен или пароль. «Поток» такое не сохраняет: возьмите значение из переменной окружения.',
+  other: 'Здесь теперь другой репозиторий, а ветки «Потока» остались от прежнего. Верните прежний или удалите эти ветки. Codex код не видит.',
 }
 /** Why it did not work, or undefined when it did. */
 export const refusalOf = (value: LocalBranchesResult | undefined) => !value ? 'Не получилось. Попробуйте ещё раз.' : value.refused && refusals[value.refused]

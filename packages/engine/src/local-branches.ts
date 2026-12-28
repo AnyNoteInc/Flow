@@ -92,9 +92,37 @@ async function cutOff(person: OpenRepository, git: Git, dir: string) {
   if (missing.length) await writeFile(join(dir, 'shallow'), [...new Set([...known, ...missing])].join('\n') + '\n', { mode: 0o600 });
 }
 
+/** The first commits of what the refs name, by first parents: a merged-in history of another project does not count. */
+const roots = async (git: Git, ...refs: string[]) =>
+  (await git(['rev-list', '--max-parents=0', '--first-parent', ...refs, '--'])).text.split('\n').filter(line => commit.test(line));
+/** The commits the clone's names of the person's branches stand at, and the last ones seen on the bases of Flow's own. */
+const seenRefs = ['refs/remotes/local', 'refs/remotes/server', 'refs/flow/base'];
+/**
+ * S7-10: whether the person's repository is the one Flow's clone was made of: a common branch tip, or else a common
+ * first commit. The folder may have been confirmed anew, or the repository replaced in it, with another one at the same
+ * place: its branches must not take the place of the old ones, and the old code must not go to its remote. Only the
+ * person's own branches and HEAD speak for the repository: what a remote of it left there may be of another project. In a
+ * shallow clone the first commit changes with every fetch: there the places its branches stood at before count too. This
+ * tells apart repositories that were mixed up; one made on purpose to look like the other is not found out.
+ */
+async function sameHistory(person: Git, clone: Git) {
+  const known = new Set((await clone(['for-each-ref', '--format=%(objectname)', ...seenRefs], 33_554_432)).text.split('\n').filter(line => commit.test(line)));
+  const heads = (await person(['for-each-ref', '--format=%(objectname)', 'refs/heads'], 33_554_432)).text.split('\n');
+  // A branch may name a commit the repository does not have: such a name proves nothing.
+  const common = heads.find(id => known.has(id));
+  if (common && (await person(['rev-parse', '-q', '--verify', common + '^{commit}'])).code === 0) return true;
+  const ours = new Set(await roots(clone, '--branches', ...seenRefs.map(ref => '--glob=' + ref)));
+  const head = (await person(['rev-parse', '-q', '--verify', 'HEAD^{commit}'])).code === 0 ? ['HEAD'] : [];
+  if ((await roots(person, '--branches', ...head)).some(id => ours.has(id))) return true;
+  const shallow = async (git: Git) => (await git(['rev-parse', '--is-shallow-repository'])).text.trim() === 'true';
+  if (!await shallow(person) && !await shallow(clone)) return false;
+  return (await person(['log', '-g', '--format=%H', '--branches', ...head, '--'], 33_554_432)).text.split('\n').some(id => known.has(id));
+}
+
 /**
  * Flow's clone of the person's repository, up to date with its branches and with the bases of Flow's own `branches`.
  * partial: the person's repository was fetched without a part of its files, so there is no whole branch to copy.
+ * other: another repository stands at the place, and nothing of the clone changes.
  */
 export async function syncClone(home: BranchHome, root: string, place: string, repository: string, branches: readonly BranchBase[] = []) {
   const clone = localClone(home, repository);
@@ -118,6 +146,7 @@ export async function syncClone(home: BranchHome, root: string, place: string, r
       await writeFile(join(dir, 'info', 'attributes'), '* !working-tree-encoding !ident !diff !filter !merge\n', { mode: 0o600 });
     }
     const git = await own(home, target, dir);
+    if (!fresh && !await sameHistory(person.slow, git)) return { ok: false as const, reason: 'other' as const };
     const tips = await personTips(person.git, branches);
     const theirs = new Map(tips.map(tip => [tip.to, tip.commit]));
     // Only Flow's own names: the person may have added a remote in the terminal of a branch.
@@ -157,16 +186,19 @@ export async function syncClone(home: BranchHome, root: string, place: string, r
 
 /**
  * What the person's repository offers without a clone: its branches, the commits the bases of Flow's `branches` are on now, where
- * a push goes and whose name a commit takes. `git` reads on in it.
+ * a push goes and whose name a commit takes. `git` reads on in it. `repository`: also whether it is still the one Flow's clone
+ * was made of.
  */
-export async function personBranches(home: BranchHome, root: string, place: string, branches: readonly BranchBase[] = [], local = false) {
+export async function personBranches(home: BranchHome, root: string, place: string, branches: readonly BranchBase[] = [], local = false, repository?: string) {
   const person = await personRepository(root, place, home.quiet, home.flow);
   if (!person.ok) return { ok: false as const, reason: person.reason };
   try {
     const tips = await personTips(person.git, branches);
     const commits = new Map(tips.map(tip => [tip.to, tip.commit]));
     const names = tips.flatMap(tip => tip.name === null ? [] : [tip.name]);
-    return { ok: true as const, git: person.git, bases: names.slice(0, maxBases).sort(), current: tips.find(tip => tip.current)?.name ?? null,
+    const clone = repository === undefined ? undefined : localClone(home, repository);
+    const same = !clone || await sameHistory(person.slow, await own(home, clone, join(clone, '.git')));
+    return { ok: true as const, same, git: person.git, bases: names.slice(0, maxBases).sort(), current: tips.find(tip => tip.current)?.name ?? null,
       tips: new Map(branches.map(item => [item.branch, commits.get(mirrored(item))])),
       remote: pushTarget(person.settings.values, local), author: authorOf(person.settings.values) };
   } catch { return { ok: false as const, reason: 'git' as const }; }

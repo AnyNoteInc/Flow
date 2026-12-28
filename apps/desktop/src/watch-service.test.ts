@@ -53,7 +53,7 @@ beforeEach(async () => {
     account as never, vi.fn(), processMemories(home, db, account, redactor, logs, vi.fn()), undefined, undefined, undefined, undefined, undefined,
     { home, looks: () => false, program: () => 'ask', choices: () => [], readable: () => [{ name: 'ext_jira__get_issue', server: 'jira', tool: 'get_issue' }], attention, window: () => ({}) as never, dialog: () => ({ showOpenDialog: picked }),
       reader: observationReader({ browser: { proxied: async () => false, page: async url => ({ title: 'Премии', text: behind.text, password: false, url }), api: () => quiet }, tool: quiet, path: localPaths(home), app: quiet,
-        repository: async () => ({ title: 'pay-api, ветка main', text: behind.text, facts: { commit: behind.text } }), perimeter: async () => behind.closed, closed: path => placePerimeter({ db }, path), mask: text => text }) });
+        repository: async () => ({ title: 'pay-api, ветка main', text: behind.text, facts: { commit: behind.text } }), perimeter: async () => behind.closed, closed: path => placePerimeter({ db, open: async () => true }, path), mask: text => text }) });
 });
 afterEach(async () => {
   await core.close();

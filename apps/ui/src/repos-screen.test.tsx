@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import type { LocalFolder } from '@flow/shared'
-import { chosen, rows } from './repos-screen'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { chosen, confirmedNotice, MissingFolder, rows } from './repos-screen'
 
 const id = (n: number) => String(n).padStart(32, '0')
 const folder: LocalFolder = {
@@ -44,4 +45,17 @@ it('starts with the first folder, goes back to it after a chosen folder left the
   // The root of every folder has the same id.
   expect(chosen([folder], { folder: '22222222-2222-4222-8222-222222222222', node: id(1) })).toMatchObject({ row: key(1) })
   expect(chosen([], { folder: folder.id, node: id(3) })).toBeUndefined()
+})
+
+it('offers to point at a missing folder again and says what stays and what is closed anew', () => {
+  const care = { busy: false, scan: async () => {}, confirm: () => {}, remove: () => {}, held: false, release: () => {}, removeAll: () => {} }
+  const missing: LocalFolder = { ...folder, state: 'missing', nodes: [] }
+  const html = renderToStaticMarkup(<MissingFolder folder={missing} care={care} />)
+  expect(html).toContain('Указать папку заново')
+  expect(html).toContain('неотправленные коммиты сохранятся')
+  expect(html).toContain('Доступ Codex к коду её репозиториев закроется')
+  expect(html).not.toContain('добавьте снова')
+  expect(renderToStaticMarkup(<MissingFolder folder={missing} care={{ ...care, busy: true }} />).match(/disabled=""/g)).toHaveLength(3)
+  expect(confirmedNotice(folder)).toMatch(/^Папка снова узнана.*Codex больше не видит код/)
+  expect(confirmedNotice(missing)).toMatch(/пока не отвечает.*Codex больше не видит код/)
 })

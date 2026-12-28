@@ -663,7 +663,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       { home, window: () => mainWindow, dialog: () => dialog, looks: bundle => programs!.looks(bundle), readable: serverTools.readable, choices: serverTools.readable,
         program: (bundle, name) => programs!.choose(bundle, name),
         reader: observationReader({ browser: browser.read, tool: serverTools.read, path: localPaths(home),
-          repository: localRepositories({ db, home, folders }), perimeter: subject => repositoryPerimeter({ db, home, folders }, subject), closed: path => placePerimeter({ db }, path),
+          repository: localRepositories({ folders }), perimeter: subject => repositoryPerimeter({ db, home, folders, open: branches.open }, subject), closed: path => placePerimeter({ db, open: branches.open }, path),
           app: appReader({ looks: bundle => programs!.looks(bundle), withScreen, view: agent.computerView }),
           mask: text => maskLines(text, redactor.containsSecret, redactor.text) }),
         attention: ({ id, title }) => outside('Наблюдение «' + title + '»', '#/inbox?item=' + id) });

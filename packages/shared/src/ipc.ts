@@ -2,7 +2,7 @@ import { portableCollections, transferName, transferRefusal, importPreview, impo
 import { editServerRights, maxToolCards, toolCard, toolChoice, toolMatrix, toolOutcome } from './tool-access.ts';
 import { serverAction, serverActions, serverAuthentication, serverDirectory, serverInspection, serverKeyInput, serverOutcome, serverSave, serverText } from './trust.ts';
 import { repositoryCommit, repositoryRef, repositoryRegistry, repositorySave } from './repositories.ts';
-import { localFolderAdded, localFolderRef, localFolders, localNodeRef, localRepository, localCommitId } from './local-folders.ts';
+import { localFolderAdded, localFolderConfirmed, localFolderRef, localFolders, localNodeRef, localRepository, localCommitId } from './local-folders.ts';
 import {
   branchChanges, branchCommitInput, branchFile, branchFolder, branchListing, branchPath, branchPushCard, branchPushDecision, branchPushOutcome, branchSave, commandKind,
   fileVersion, localAuthor, localBranchRef, localBranchesResult, maxEditedFile, repositoryCommands,
@@ -542,6 +542,8 @@ export const requests = {
   // S7-10: the person's own folders of repositories. A folder comes only from the system window the core opens.
   'repos.folders': { args: z.tuple([memorySession]), result: localFolders },
   'repos.addFolder': { args: z.tuple([memorySession]), result: localFolderAdded },
+  // S7-10: the person points at a missing folder again in the system window: the same path, its branches stay.
+  'repos.confirmFolder': { args: z.tuple([localFolderRef]), result: localFolderConfirmed },
   'repos.scanFolder': { args: z.tuple([localFolderRef]), result: localFolders },
   // S7-11: `branches` removes Flow's branches of the folder's repositories with it, once the person agreed.
   'repos.removeFolder': { args: z.tuple([localFolderRef.extend({ branches: z.literal(true).optional() })]), result: localFolderAdded },

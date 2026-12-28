@@ -192,7 +192,7 @@ export const requestChannels = [
   'repos.list',
   'repos.add',
   'repos.update',
-  'repos.folders', 'repos.addFolder', 'repos.scanFolder', 'repos.removeFolder', 'repos.local',
+  'repos.folders', 'repos.addFolder', 'repos.confirmFolder', 'repos.scanFolder', 'repos.removeFolder', 'repos.local',
   'repos.branches', 'repos.perimeter', 'repos.createBranch', 'repos.removeBranch', 'repos.tree', 'repos.read', 'repos.write', 'repos.commit', 'repos.push',
   'repos.updateBranch', 'repos.branchChanges', 'repos.branchDiff', 'repos.branchFind', 'repos.log', 'repos.refs', 'repos.commitFiles', 'repos.commitDiff', 'repos.files', 'repos.file', 'repos.find', 'repos.change',
   'repos.stats', 'repos.activity', 'repos.commands', 'repos.commandHints', 'repos.terminals', 'repos.openTerminal', 'repos.attachTerminal',

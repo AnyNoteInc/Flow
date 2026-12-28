@@ -52,10 +52,11 @@ export function localBranchStore(db: Database.Database, mode: string) {
       return { id, folder, place, perimeter: true, commands: { setup: null, build: null, test: null } };
     }).immediate();
   }
-  function setPerimeter(id: string, perimeter: boolean) {
+  /** `system`: the core turned it on itself, another repository stands at the place. */
+  function setPerimeter(id: string, perimeter: boolean, actor: 'user' | 'system' = 'user') {
     db.transaction(() => {
       if (db.prepare('UPDATE local_repositories SET perimeter=? WHERE id=?').run(perimeter ? 1 : 0, localBranchId.parse(id)).changes)
-        audit('repos.local.perimeter', id, [perimeter]);
+        audit('repos.local.perimeter', id, [perimeter], actor);
     }).immediate();
   }
   /** The person's own commands. The audit says which are set, not what they are. */

@@ -66,10 +66,11 @@ export const localBranches = z.strictObject({
  * Why nothing was done. name: Git takes no such name; overlap: Git cannot keep `fix` beside `fix/refund`; changes: the copy
  * has work that is not committed; conflict: the base changed the same lines; author: a merge needs a name to sign it;
  * partial: the person's repository was fetched without a part of its files; time: git did not finish in time; secret: a
- * command looks like it holds a token.
+ * command looks like it holds a token; other: the repository at this place shares no history with the one Flow's branches
+ * came from.
  */
 export const branchRefusal = z.enum(['exists', 'base', 'limit', 'git', 'nothing', 'remote', 'pending', 'missing',
-  'name', 'overlap', 'changes', 'conflict', 'author', 'partial', 'time', 'secret']);
+  'name', 'overlap', 'changes', 'conflict', 'author', 'partial', 'time', 'secret', 'other']);
 export const localBranchesResult = localBranches.extend({
   created: localBranchId.optional(), committed: localCommitId.optional(),
   /** How many commits of the base came into the branch; 0: it had them all. */

@@ -26,6 +26,7 @@ const refusals: Record<FolderRefusal, string> = {
   limit: 'В списке уже 20 папок. Уберите лишнюю, чтобы добавить новую.',
   unreadable: 'Папку не удалось прочитать.',
   branches: 'В папке есть ветки «Потока». Удалите их на вкладке «Ветки» или уберите папку вместе с ними.',
+  different: 'Это другая папка. Укажите ту, что лежит по прежнему пути, или добавьте эту как новую.',
 }
 const repositoryTabs = [{ id: 'overview', label: 'Обзор' }, { id: 'code', label: 'Код' }, { id: 'branches', label: 'Ветки' }, { id: 'history', label: 'История' },
   { id: 'terminal', label: 'Терминал' }, { id: 'options', label: 'Параметры' }] as const
@@ -131,6 +132,18 @@ function Repositories({ generation }: { generation: number }) {
     // A folder that came back opens as a newly added one does.
     else if (root && before?.state === 'missing') setOpen(previous => new Set([...previous, folder + ':' + root.id]))
   })
+  // The core opens the window and takes only the folder at the same path; its branches and place in the list stay.
+  const confirm = (folder: string) => act(async () => {
+    const result = await api().repos.confirmFolder({ generation, folder })
+    setFolders(result.folders)
+    // The answer stands under the list: a narrow window goes back to it.
+    if (result.refused || result.confirmed) list(true)
+    if (result.refused) return setNotice(refusals[result.refused])
+    const after = result.folders.find(item => item.id === folder)
+    const root = after?.nodes.find(node => node.parent === null)
+    if (root) setOpen(previous => new Set([...previous, folder + ':' + root.id]))
+    if (result.confirmed) setNotice(confirmedNotice(after))
+  })
   // A folder with Flow's branches stays until the person agrees to remove them with it.
   const [held, hold] = useState<string>()
   const remove = (folder: string, branches = false) => act(async () => {
@@ -185,7 +198,7 @@ function Repositories({ generation }: { generation: number }) {
     {message}
   </>
   const { folder, node } = current
-  const care = { busy, scan: () => scan(folder.id), remove: () => void remove(folder.id), held: held === folder.id, release: () => hold(undefined), removeAll: () => void remove(folder.id, true) }
+  const care = { busy, scan: () => scan(folder.id), confirm: () => void confirm(folder.id), remove: () => void remove(folder.id), held: held === folder.id, release: () => hold(undefined), removeAll: () => void remove(folder.id, true) }
   const back = <Button variant="icon" className="repos-back" aria-label="К списку репозиториев" title="К списку репозиториев" onClick={() => list(true)}><ArrowBack size={20} /></Button>
   return <div className="repos-layout" data-listed={listed}>
     <nav className="repos-tree" aria-label="Репозитории и папки">
@@ -223,8 +236,9 @@ function Repositories({ generation }: { generation: number }) {
 }
 
 /** What the person may do with a folder they added, whatever stands in its place now. */
-interface FolderCare { busy: boolean; scan: () => Promise<void>; remove: () => void; held: boolean; release: () => void; removeAll: () => void }
-function FolderActions({ busy, scan, remove, held, removeAll }: FolderCare) {
+interface FolderActionsProps { busy: boolean; scan: () => Promise<void>; remove: () => void; held: boolean; removeAll: () => void }
+interface FolderCare extends FolderActionsProps { confirm: () => void; release: () => void }
+function FolderActions({ busy, scan, remove, held, removeAll }: Readonly<FolderActionsProps>) {
   return <>
     <div className="repos-actions">
       <Button variant="tonal" disabled={busy} onClick={() => void scan()}><RefreshCw size={20} />Обновить</Button>
@@ -236,12 +250,20 @@ function FolderActions({ busy, scan, remove, held, removeAll }: FolderCare) {
   </>
 }
 
-function MissingFolder({ folder, care, back }: { folder: LocalFolder; care: FolderCare; back: ReactNode }) {
+/** What the person learns once the folder is theirs again. */
+export function confirmedNotice(folder: LocalFolder | undefined) {
+  return (folder?.state === 'ready' ? 'Папка снова узнана, ветки «Потока» на месте.' : 'Папка подтверждена, но пока не отвечает. Нажмите «Обновить» позже.') +
+    ' Codex больше не видит код её репозиториев: здесь может лежать уже другой. Откройте доступ в «Параметрах» там, где он нужен.'
+}
+
+export function MissingFolder({ folder, care, back }: { folder: LocalFolder; care: FolderCare; back?: ReactNode }) {
   return <div className="repos-view">
     <header>{back}<h2>{folder.name}</h2></header>
     <p className="repos-place"><code>{folder.place}</code></p>
-    <Notice kind="warning">Папка не найдена: её нет на месте, диск не отвечает или на её месте другая папка. Верните её и нажмите «Обновить».</Notice>
-    <p className="repos-quiet">Если папка на месте, а «Поток» её не узнаёт, например после переподключения диска, уберите её из списка и добавьте снова.</p>
+    <Notice kind="warning" action={<Button variant="primary" disabled={care.busy} onClick={care.confirm}><FolderOpen size={20} />Указать папку заново</Button>}>
+      Папка не найдена: её нет на месте, диск не отвечает или на её месте другая папка.</Notice>
+    <p>Вернули папку — нажмите «Обновить». Если она на месте, а «Поток» её не узнаёт, например после переподключения диска, укажите её заново: ветки «Потока» и их неотправленные коммиты сохранятся.</p>
+    <p className="repos-quiet">Подойдёт только папка по этому же пути. Доступ Codex к коду её репозиториев закроется, пока вы не откроете его снова.</p>
     <FolderActions {...care} />
   </div>
 }
