@@ -1,4 +1,5 @@
-# Пилотная сборка без подписи Apple: только macOS на Apple Silicon, черновик релиза в закрытом репозитории.
+# Пилотная сборка без подписи Apple: только macOS на Apple Silicon, черновик предварительного релиза.
+# После публикации черновика установленные приложения сами находят его на GitHub (S8-01).
 # Подписанные версии выпускает release.yml.
 name: Pilot
 
@@ -41,8 +42,16 @@ jobs:
       - run: pnpm --filter @flow/desktop run fetch:codex
       - run: pnpm --filter @flow/desktop run contract:codex
       - run: pnpm --filter @flow/engine run pack:n8n --out "$RUNNER_TEMP/n8n"
+      # Номер сборки совпадает с номером в теге релиза: по нему приложение узнаёт, что вышла новая.
       - name: Собрать DMG
-        run: FLOW_N8N_ARCHIVES="$RUNNER_TEMP/n8n" pnpm --filter @flow/desktop run package --pilot
+        env:
+          FLOW_BUILD_NUMBER: ${{ github.run_number }}
+        # Перед подписью osx-sign открывает разом все файлы приложения, а с n8n их больше 116 тысяч.
+        # Предел процесса на macOS не выше предела ядра, поэтому поднимаются оба.
+        run: |
+          sudo sysctl -w kern.maxfiles=524288 kern.maxfilesperproc=262144
+          ulimit -n 262144
+          FLOW_N8N_ARCHIVES="$RUNNER_TEMP/n8n" pnpm --filter @flow/desktop run package --pilot
       - name: Запустить приложение в новом профиле
         run: pnpm --filter @flow/desktop run smoke:release --pilot
       # Токен с правом записи получает только этот шаг. Артефакты Actions не используются: DMG больше их квоты.

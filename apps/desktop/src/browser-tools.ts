@@ -22,7 +22,9 @@ import type { Vault } from './secrets';
 // service account takes the password from the keychain without the agent seeing it.
 
 type Output = Record<string, unknown>;
-/** Who acts: the agent of a chat session, or the browser step of a process run with its tab (S7-09). */
+/**
+ * Who acts: the agent of a chat session, or the browser step of a process run with its tab (S7-09).
+ */
 type Actor = { owner: string; session?: string; threadId: string; run?: { id: string; name: string }; check: () => void };
 /** What the person decided on a card of a run's step; `stale` is an approved form the page no longer matched. */
 /** stale: the form was not sent, the page no longer held it; unknown: sending began and may have gone through. */
@@ -50,12 +52,25 @@ export interface BrowserToolOptions {
   runSending?: (run: string, card: string) => boolean;
   /** S7-09: a card of a run was decided or ran out. */
   runCard?: (run: string, card: string, kind: RunCardKind, outcome: RunCardOutcome) => void;
+  /** S8-07: tells the conversation of the chat what became of its card; `go` lets the agent continue at once. */
+  decided?: (conversation: string, text: string, go: boolean) => void;
 }
 
 const lifetime = 15 * 60_000;
 /** A process waits a day for the person (S7-09): a card of a run lives that long. */
 const runLifetime = 24 * 60 * 60_000;
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+/** What the agent of a chat hears about its card. The site is Flow's own reading of the address, never the page's words. */
+function outcomeText(review: BrowserReview, outcome: RunCardOutcome) {
+  if (review.request.kind === 'site') return {
+    approve: 'Человек разрешил сайт ' + review.site + '. Продолжай.',
+    reject: 'Человек не разрешил сайт ' + review.site + '. Не открывай его.',
+  }[outcome as string] ?? 'Запрос на сайт ' + review.site + ' больше не действует: человек не ответил.';
+  const form = 'Форма на сайте ' + review.site;
+  return { approve: form + ' отправлена после решения человека. Прочитай страницу и продолжай.', reject: 'Человек отклонил отправку формы на сайте ' + review.site + '. Не отправляй её.',
+    expire: form + ' не отправлена: человек не ответил.', stale: form + ' не отправлена: страница изменилась. Проверь её и при необходимости собери форму заново.',
+    unknown: form + ': неизвестно, ушла ли она. Проверь на странице и не отправляй второй раз без решения человека.' }[outcome];
+}
 /** The keychain name of a site's service-account password. */
 export const accountSecret = (site: string) => 'browser.' + hash(site).slice(0, 24);
 const failures: Record<string, string> = {
@@ -70,7 +85,14 @@ const failures: Record<string, string> = {
   changed: 'Страница изменилась.',
   signin: 'На странице нет простой формы входа: одно поле пароля, отправка в эту же вкладку, поля не заполнены агентом.',
   repeated: 'Адрес или имя поля формы повторяет пароль: карточку не создать. Попросите человека отправить форму самому.',
+  target: 'Форма открывает ответ в другом окне или фрейме: такую форму отправляет только человек.',
 };
+
+/**
+ * Only what acts on the page runs as a user's gesture. The gesture's activation is the frame's, and the page's own script
+ * may use it: to write the clipboard, open a file chooser or a popup. A read gives it none.
+ */
+const gesture = new Set<PageOperation['op']>(['click', 'type', 'select', 'submit', 'login']);
 
 export function browserTools(options: BrowserToolOptions) {
   const { browser, store } = options;
@@ -86,7 +108,7 @@ export function browserTools(options: BrowserToolOptions) {
   async function run(contents: WebContents, operation: PageOperation, ms = 8_000): Promise<PageAnswer> {
     if (contents.isDestroyed()) return { ok: false, error: 'ref' };
     const result = await Promise.race([
-      contents.executeJavaScriptInIsolatedWorld(pageWorld, [{ code: pageScript(operation) }], true) as Promise<PageAnswer>,
+      contents.executeJavaScriptInIsolatedWorld(pageWorld, [{ code: pageScript(operation) }], gesture.has(operation.op)) as Promise<PageAnswer>,
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Page timeout')), ms)),
     ]);
     if (!result || typeof result !== 'object' || typeof result.ok !== 'boolean') throw new Error('Page answer');
@@ -131,11 +153,15 @@ export function browserTools(options: BrowserToolOptions) {
     return found && (!who || mine(who, found)) ? found : undefined;
   }
   function actor(ctx: ToolContext): Actor {
-    const { account: owner, runId, threadId, session } = ctx.subject;
+    const { account: owner, runId, threadId, conversation } = ctx.subject;
     if (!owner || owner !== options.owner()) throw new ToolRefusal('denied');
-    if (!runId) return { owner, session, threadId, check: () => ctx.check() };
+    // The saved session of the chat: the card leads back to it.
+    if (!runId) {
+      if (!conversation) throw new ToolRefusal('denied');
+      return { owner, session: conversation, threadId, check: () => ctx.check() };
+    }
     const run = options.runStep?.(ctx.subject);
-    if (!run || run.id !== runId) throw new ToolRefusal('denied');
+    if (run?.id !== runId) throw new ToolRefusal('denied');
     return { owner, threadId, run, check: () => ctx.check() };
   }
 
@@ -148,10 +174,12 @@ export function browserTools(options: BrowserToolOptions) {
     void rm(join(folder, id + '.png'), { force: true });
     options.changed();
   }
-  /** A run hears what became of its card, except when the application closes: then the run goes on after the restart. */
+  /** The run or the chat of a card hears what became of it, except when the application closes: a run goes on after the restart. */
   function tell(item: Pending, outcome: RunCardOutcome) {
-    const run = item.card.browserRequest.run?.id;
-    if (run) options.runCard?.(run, item.card.id, item.card.browserRequest.request.kind, outcome);
+    const review = item.card.browserRequest;
+    if (review.run) options.runCard?.(review.run.id, item.card.id, review.request.kind, outcome);
+    // After a refusal or a silence the agent waits for the person's next message.
+    else if (review.session) options.decided?.(review.session, outcomeText(review, outcome), outcome !== 'reject' && outcome !== 'expire');
   }
   function expire(id: string, quiet = false, outcome: RunCardOutcome = 'expire') {
     const item = pending.get(id);
@@ -185,7 +213,11 @@ export function browserTools(options: BrowserToolOptions) {
   /** Whether the agent may use the tab's site; otherwise what it gets instead. */
   function gate(who: Actor, current: BrowserTab): Output | undefined {
     if (!current.url || current.url === 'about:blank') return undefined;
-    const site = siteKey(current.url);
+    return siteGate(who, current, current.url);
+  }
+  /** The site of `url` is allowed; otherwise the card that asks the person for it, or why there is none. */
+  function siteGate(who: Actor, current: BrowserTab, url: string): Output | undefined {
+    const site = siteKey(url);
     if (!site) return { error: 'site', message: 'Агенту доступны только сайты по https и адреса на этом компьютере.' };
     const policy = store.site(site);
     if (policy === 'allow') return undefined;
@@ -193,11 +225,11 @@ export function browserTools(options: BrowserToolOptions) {
     for (const item of pending.values()) {
       const { browserRequest: review } = item.card;
       if (item.owner === who.owner && review.request.kind === 'site' && review.site === site &&
-          (who.run ? review.run?.id === who.run.id : review.threadId === who.threadId))
+          (who.run ? review.run?.id === who.run.id : review.session === who.session))
         return { cardId: item.card.id, site, status: 'waiting_for_person' };
     }
     // The page may have written anything into its address, and the card is kept in the database: it names the site only.
-    return { ...card(who, { ...current, url: siteAddress(current.url) }, site, { kind: 'site' }), site };
+    return { ...card(who, { ...current, url: siteAddress(url) }, site, { kind: 'site' }), site };
   }
   async function use(ctx: ToolContext, id: string, act: (contents: WebContents, current: BrowserTab, who: Actor) => Promise<Output>) {
     ctx.check();
@@ -216,7 +248,7 @@ export function browserTools(options: BrowserToolOptions) {
     if (!allowedHere(contents.getURL())) return { error: 'site', message: 'Вкладка ушла на сайт, который агенту не разрешён.' };
     return result;
   }
-  const allowedHere = (url: string) => !url || url === 'about:blank' || (!!siteKey(url) && store.site(siteKey(url)!) === 'allow');
+  const allowedHere = (url: string) => !url || url === 'about:blank' || !!siteKey(url) && store.site(siteKey(url)!) === 'allow';
   const failed = (answer: PageAnswer) => answer.ok ? undefined : { error: answer.error, message: failures[answer.error] };
 
   // Pictures: password fields are painted over before anyone sees the page.
@@ -224,6 +256,9 @@ export function browserTools(options: BrowserToolOptions) {
     const secrets = await run(contents, { op: 'secrets' });
     const image = await browser.capture(id);
     if (!image || !secrets.ok) return undefined;
+    // The boxes are of the page before the capture: one that scrolled or moved in between has no picture.
+    const after = await run(contents, { op: 'secrets' }).catch(() => undefined);
+    if (!after?.ok || JSON.stringify(after.rects) !== JSON.stringify(secrets.rects) || after.width !== secrets.width) return undefined;
     const { width, height } = image.getSize();
     const scale = width / (secrets.width || width);
     const bitmap = Buffer.from(image.toBitmap());
@@ -253,6 +288,63 @@ export function browserTools(options: BrowserToolOptions) {
     (options.sensitive(field.value) || options.sensitive(field.name + '=' + field.value));
   function masked(form: BrowserForm): BrowserForm {
     return { ...form, fields: form.fields.map(field => !field.secret && looksSecret(field) ? { ...field, value: '', secret: true } : field) };
+  }
+
+  /**
+   * What became of a form the page was told to send. `refused`: the tab's guard stopped the navigation to its address, so
+   * nothing reached the site. `sent`: the tab went there. `quiet`: no navigation, the page's own script took the form
+   * (or it closed a dialog): it may have sent it, as the person would see it sent.
+   */
+  function delivery(contents: WebContents, form: Pick<BrowserForm, 'action' | 'method'>) {
+    const place = (url: string) => { try { const parsed = new URL(url); return parsed.origin + parsed.pathname; } catch { return undefined; } };
+    const goal = place(form.action);
+    let settled: (value: 'sent' | 'refused' | 'quiet') => void = () => {};
+    const result = new Promise<'sent' | 'refused' | 'quiet'>(resolve => { settled = resolve; });
+    let started = false, over = false;
+    let timer: NodeJS.Timeout | undefined;
+    const ours = (url: string) => !!goal && place(url) === goal;
+    // The guard of the tab (browser.ts) listens first: what it prevented shows here as prevented.
+    const asked = (event: Electron.Event<{ url: string; isMainFrame: boolean }>) => {
+      if (event.isMainFrame && ours(event.url) && event.defaultPrevented) done('refused');
+    };
+    const begun = (details: { url: string; isMainFrame: boolean; isSameDocument: boolean }) => {
+      if (!details.isMainFrame || details.isSameDocument || !ours(details.url) || started) return;
+      // The request filter may still cancel it before it leaves; that ends in a failed load right away.
+      started = true;
+      clearTimeout(timer);
+      timer = setTimeout(() => done('sent'), 1_500);
+    };
+    const failed = (_event: unknown, code: number, _description: string, _url: string, isMainFrame: boolean) => {
+      if (isMainFrame && started) done(code === -20 ? 'refused' : 'sent');
+    };
+    const arrived = () => { if (started) done('sent'); };
+    function done(value: 'sent' | 'refused' | 'quiet') {
+      if (over) return;
+      over = true;
+      clearTimeout(timer);
+      if (!contents.isDestroyed()) {
+        contents.off('will-frame-navigate', asked);
+        contents.off('did-start-navigation', begun);
+        contents.off('did-fail-load', failed);
+        contents.off('did-navigate', arrived);
+      }
+      settled(value);
+    }
+    if (form.method === 'dialog' || contents.isDestroyed()) done('quiet');
+    else {
+      contents.on('will-frame-navigate', asked);
+      contents.on('did-start-navigation', begun);
+      contents.on('did-fail-load', failed);
+      contents.on('did-navigate', arrived);
+    }
+    return {
+      /** The page answered that it sent the form: a navigation that has not begun within two seconds will not. */
+      async outcome() {
+        if (!started && !over) timer = setTimeout(() => done('quiet'), 2_000);
+        return result;
+      },
+      stop: () => done('quiet'),
+    };
   }
 
   const { tools, add } = toolCatalog(browserToolInputs);
@@ -353,6 +445,11 @@ export function browserTools(options: BrowserToolOptions) {
       const url = answer.url ?? '';
       const site = siteKey(current.url)!;
       if (siteKey(url) !== site) return { error: 'site', message: 'Вкладка ушла на другой сайт.' };
+      // The form's address is a site of its own: the guard of the tab would stop the form there, after the approval.
+      if (form.data.method !== 'dialog') {
+        const elsewhere = siteGate(who, current, form.data.action);
+        if (elsewhere) return { ...elsewhere, ...('cardId' in elsewhere && { note: 'Форма отправляется на другой сайт: сначала человек разрешает его.' }) };
+      }
       const id = randomUUID();
       const image = await picture(args.tabId, contents).catch(() => undefined);
       const screenshot = image && await keep(id, image).catch(() => undefined);
@@ -458,7 +555,9 @@ export function browserTools(options: BrowserToolOptions) {
     const current = found && found.run?.id === review.run?.id ? found : undefined;
     let contents: WebContents | undefined;
     let same = false;
-    if (current && item.submit && store.site(review.site) === 'allow') {
+    const action = review.request.kind === 'submit' ? review.request.form : undefined;
+    const actionAllowed = action?.method === 'dialog' || (!!action && !!siteKey(action.action) && store.site(siteKey(action.action)!) === 'allow');
+    if (current && item.submit && store.site(review.site) === 'allow' && actionAllowed) {
       contents = browser.contents(review.tabId);
       const answer = await run(contents, { op: 'form', ref: item.submit.ref }).catch(() => undefined);
       same = !!answer?.ok && answer.url === item.submit.url && JSON.stringify(answer.form) === item.submit.form;
@@ -478,12 +577,17 @@ export function browserTools(options: BrowserToolOptions) {
     if (!noted) { options.log('failed'); tell(item, 'stale'); throw new Error('Not sent'); }
     // The page checks once more and sends in the same run, so nothing of the page changes the form in between.
     let lost = false;
+    const watch = delivery(contents, action!);
     const sent = await run(contents, { op: 'submit', ref: item.submit.ref, url: item.submit.url, expected: item.submit.form })
       .catch((): PageAnswer => { lost = true; return { ok: false, error: 'ref' }; });
-    options.log(sent.ok ? 'submitted' : sent.error === 'changed' ? 'stale' : 'failed');
+    if (!sent.ok) watch.stop();
+    // The page sent it, and the tab's guard may still stop the navigation to the form's address: then nothing went.
+    const refused = sent.ok && await watch.outcome() === 'refused';
+    options.log(refused ? 'stale' : sent.ok ? 'submitted' : sent.error === 'changed' ? 'stale' : 'failed');
     // A page that answered with an error refused before sending; no answer (a timeout, a page script that threw) may
     // come after the form went: the run is not asked to send it again.
-    tell(item, sent.ok ? 'approve' : lost ? 'unknown' : 'stale');
+    tell(item, refused ? 'stale' : sent.ok ? 'approve' : lost ? 'unknown' : 'stale');
+    if (refused) throw new Error('Not sent');
     if (!sent.ok) throw new Error(sent.error === 'changed' ? 'Page changed' : 'Not sent');
     return null;
   }
@@ -570,6 +674,12 @@ export function browserTools(options: BrowserToolOptions) {
     endRun(runId: string) {
       for (const [id, item] of [...pending]) if (item.card.browserRequest.run?.id === runId) expire(id, true);
       browser.closeRun(runId);
+    },
+    /** How many cards wait for the person who is signed in. */
+    waiting() { const who = options.owner(); return [...pending.values()].filter(item => item.owner === who).length; },
+    /** The person removed the session of the chat (S8-08): nobody is left to hear about its cards. */
+    forget(session: string) {
+      for (const [id, item] of [...pending]) if (item.card.browserRequest.session === session) expire(id, true);
     },
     // The application closes: a run's step goes on after the restart, so its cards end without a word to the run.
     close() { for (const id of [...pending.keys()]) expire(id, true); },

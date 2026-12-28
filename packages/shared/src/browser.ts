@@ -52,8 +52,8 @@ export const browserState = z.strictObject({
 });
 export type BrowserState = z.infer<typeof browserState>;
 
-/** Why an address the person typed was not opened. */
-export const browserRefusal = z.enum(['address', 'scheme', 'credentials', 'full']);
+/** Why an address was not opened. `local` is a link of a text to this computer: only the person's own typing leads there. */
+export const browserRefusal = z.enum(['address', 'scheme', 'credentials', 'full', 'local']);
 export type BrowserRefusal = z.infer<typeof browserRefusal>;
 export const browserOpened = z.strictObject({ refused: browserRefusal.nullable() });
 
@@ -135,7 +135,7 @@ export type BrowserForm = z.infer<typeof browserForm>;
 /** What the agent asks the person, in a card of the Inbox. */
 export const browserReview = z.strictObject({
   id: z.uuid(), version: z.literal(1), createdAt: z.iso.datetime(), expiresAt: z.iso.datetime(),
-  /** The chat session of the agent; a run's card has its run instead. */
+  /** The saved session of the chat, which the card leads back to; a run's card has its run instead. */
   session: z.uuid().optional(), threadId: z.uuid(), tabId: z.uuid(), site: browserSiteKey, url: plainUrl,
   /** S7-09: the card of a process run's browser step. Rejecting it cancels the run. */
   run: z.strictObject({ id: z.uuid(), name: z.string().min(1).max(100) }).optional(),

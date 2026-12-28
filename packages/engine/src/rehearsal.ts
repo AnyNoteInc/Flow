@@ -14,22 +14,19 @@ export interface WorkResult {
   proof?: { author: string; reviewer: string; digest: string };
 }
 export interface ScreenRequest { card: string; thread: string; digest: string }
-/** The worktree of a run: the recorded sample, or a company repository outside the test profile (S6-17.3d2). */
+/** The worktree of a run on the recorded sample. */
 export interface RunWorktree {
   path: string;
   branch: string;
   apply(round: number, proposal?: ProposedFile, authorize?: () => void): Promise<{ diff: string; tests: string[] }>;
   verifyDiff(proposed: string): Promise<void>;
-  /** Commits exactly the approved diff; a company repository commits it in GitLab under the key of the delivery (S6-17.4). */
-  commit(approvedDiff: string, authorize?: () => void, key?: string): Promise<string>;
+  /** Commits exactly the approved diff. */
+  commit(approvedDiff: string, authorize?: () => void): Promise<string>;
   close(): Promise<void>;
 }
 export interface RehearsalOptions {
   home: string;
   workspace?: () => WorkspaceLocation | undefined;
-  /** Outside the test profile: the run's worktree of a company repository, and the cleanup of one left by a crash. */
-  worktree?: (run: RunSummary, workspace: WorkspaceLocation) => Promise<RunWorktree>;
-  stranded?: (run: RunSummary) => Promise<void>;
   session?: () => () => void;
   guard?: (run: RunSummary, role: WorkflowTask['role']) => () => void;
   agent: (task: WorkflowTask, signal: AbortSignal) => Promise<WorkflowAnswer>;
@@ -66,7 +63,7 @@ export function rehearsal(options: RehearsalOptions) {
     jobs.delete(run.id);
     try {
       if (job) await job.tree.close();
-      else if (run.workflowId === 'sentry-fix') await (options.stranded ? options.stranded(run) : removeStrandedSample(options.home, run.id));
+      else if (run.workflowId === 'sentry-fix') await removeStrandedSample(options.home, run.id);
     }
     finally { await options.cleanup?.(run); }
   }
@@ -105,7 +102,7 @@ export function rehearsal(options: RehearsalOptions) {
       if (job) throw new Error('Duplicate checkout');
       const session = options.session?.();
       const workspace = options.workspace?.() ?? 'workspace';
-      const tree: RunWorktree = options.worktree ? await options.worktree(run, workspace) : await createSampleWorktree(options.home, runId, workspace);
+      const tree: RunWorktree = await createSampleWorktree(options.home, runId, workspace);
       jobs.set(runId, {
         tree, workspace, session, threads: new Set(), phase: 'develop', work: { branch: tree.branch, round: 0, diff: '', tests: [], report: '' },
       });

@@ -16,7 +16,7 @@ test('recorded conversations use scoped MCP tools to draft, revise, test and app
     const link = name => page.getByRole('link', { name, exact: true });
     const report = link('Отчёт о проверке');
     const review = link('Решение во «Входящих»');
-    const chat = () => link('Обзор').click();
+    const chat = () => link('Чат').click();
     const ask = async prompt => {
       const count = (await page.evaluate(() => window.flow.chat.state('main'))).messages.length;
       await button(prompt).click();
@@ -49,16 +49,18 @@ test('recorded conversations use scoped MCP tools to draft, revise, test and app
     assert.equal(current.changes[0].actor.origin, current.changes[1].actor.origin);
     assert.deepEqual(current.changes.map(row => row.actor.tool), ['workflow_update', 'workflow_create']);
     await report.first().click();
-    await page.getByText('Проверка пройдена · Версия 1').waitFor();
+    await page.getByRole('heading', { name: 'Проверка пройдена' }).waitFor();
+    await page.getByText('Подробнее').click();
+    await page.getByText(/· Версия 1$/).waitFor();
     await chat();
     await review.last().click();
     await button('Опубликовать').click();
     await page.getByText(/Решение принято/).waitFor();
     assert.equal((await read()).applied.revision, 2);
-    await link('Открыть схему').click();
-    await button('Запустить версию 2').waitFor();
-    await button('Помощник схемы').click();
-    await button('Предложить правку').click();
+    await link('Открыть процесс').click();
+    await button('Запустить').waitFor();
+    await button('Изменить с Codex').click();
+    await button('Изменить').click();
     await page.locator('.workflow-help .workflow-links, .workflow-help [role=alert]').first().waitFor({ timeout: 85_000 });
     assert.equal(await page.locator('.workflow-help .workflow-links').count(), 1);
     const card = await page.evaluate(async () => (await window.flow.inbox.publications()).find(item => item.status === 'pending'));

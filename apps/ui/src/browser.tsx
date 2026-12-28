@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { Button, Field } from '@flow/design-system'
 import type { BrowserAccount, BrowserLogin, BrowserNotice, BrowserRefusal, BrowserSiteRule, BrowserState, BrowserTab, ChatState } from '@flow/shared'
+import { refusals } from './browser-refusals'
 import { Add, ArrowBack, ArrowForward, RefreshCw, Trash2, X } from './icons'
 
 // S7-07: the browser built into the window. The page itself is drawn by the core on top of this panel,
@@ -15,12 +16,6 @@ const notices: Record<BrowserNotice, string> = {
   full: 'Сайт открыл новое окно, но все восемь вкладок заняты.',
   popups: 'Сайт открыл новое окно, но у страницы уже три открытые ею вкладки. Закройте одну из них.',
   site: 'Вкладку ведёт агент, а этот сайт ему не разрешён. Чтобы перейти самому, введите адрес в строке.',
-}
-const refusals: Record<BrowserRefusal, string> = {
-  address: 'Введите адрес сайта, например example.com.',
-  scheme: 'Открываются сайты по https: и адреса этого компьютера, например http://127.0.0.1:8080.',
-  credentials: 'Уберите имя и пароль из адреса: войдите на самой странице.',
-  full: 'Открыто восемь вкладок. Закройте одну, чтобы открыть новую.',
 }
 
 export function tabLabel(tab: BrowserTab) {
@@ -153,23 +148,8 @@ export function BrowserPanel({ chat }: { chat?: ChatState }) {
     field.current?.focus()
   }
 
-  const [switching, setSwitching] = useState(false)
-  async function allow(enabled: boolean) {
-    const api = window.flow
-    if (!api || !chat || switching) return
-    setSwitching(true)
-    try { await api.chat.browser({ threadId: chat.threadId, generation: chat.generation, enabled }) } catch { setFailed(true) }
-    finally { setSwitching(false) }
-  }
   const count = state?.tabs.length ?? 0
   return <div className="browser">
-    {chat?.route?.kind === 'personal' && <label className="browser-allow">
-      <input className="flow-switch" type="checkbox" role="switch" aria-label="Агент работает в браузере" checked={!!chat.browser}
-        disabled={switching || chat.busy || chat.mcp} onChange={event => void allow(event.target.checked)} />
-      <span>Агент работает в браузере<small>{chat.mcp ? 'В этой сессии агент читает данные через MCP. Для работы в браузере начните новую.' :
-        chat.browser ? 'Сообщения этой сессии не запоминаются: страницы сайтов — внешний источник.' :
-        'Включите, чтобы агент читал страницы разрешённых сайтов и заполнял поля.'}</small></span>
-    </label>}
     {count > 0 && <div className="terminal-bar browser-tabs">
       <div className="terminal-tabs" role="list" aria-label="Вкладки браузера">
         {state!.tabs.map(item => <span key={item.id} role="listitem" data-active={item.id === state!.active || undefined}>

@@ -7,7 +7,7 @@ import { plainInstruction } from './workflows.ts';
  */
 export function plainText(value: string, max: number) {
   const text = value.replace(/[\p{Cc}]/gu, char => char === '\n' || char === '\t' ? char : ' ')
-    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[ссылка]').replace(/\{\{|\$\{/g, '{ ').trim();
+    .replace(/(?<![a-z0-9+.-])[a-z0-9+.-]+:\/\/\S+/gi, '[ссылка]').replace(/\{\{|\$\{/g, '{ ').trim();
   const cut = text.length > max ? text.slice(0, max - 1).trimEnd() + '…' : text;
   return cut && !credentialLiteral(value) && plainInstruction.max(max).safeParse(cut).success ? cut : undefined;
 }

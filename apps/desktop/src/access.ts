@@ -2,7 +2,7 @@ import { recordedIssueMatches } from '@flow/integrations';
 import { defaultPolicy, effectivePolicy, type ToolCatalog } from '@flow/mcp';
 import type { Storage } from '@flow/db';
 import {
-  internalTool, sourceKind, standardLimits, toolPolicy, toolRole,
+  internalTool, sourceKind, standardLimits, stepSource, toolPolicy, toolRole,
   type RunSummary, type AccessEdit, type AccessSettings, type InternalTool, type SourceKind, type ToolAccess, type ToolRole,
 } from '@flow/shared';
 
@@ -13,8 +13,9 @@ export function toolRules(db: Storage, tools: ToolCatalog, role: ToolRole, name:
   const selection = db.permissions.policy(role, name) ?? defaultPolicy(name);
   const subject = {
     role, runId: role === 'chat' || role === 'assistant' ? undefined : 'scope',
-    // The chat gets the browser only in a session with the browser switched on (S7-08).
-    area: role === 'chat' && name.startsWith('watch_') ? 'watch' as const : role === 'chat' && name.startsWith('browser_') ? 'browser' as const : undefined,
+    // One chat has every tool (S8-07), its notes and lists to confirm too.
+    // The analyst has the browser in a browser step (S7-09), the reviewer in the check of an interface (S7-13).
+    area: role === 'chat' ? 'personal' as const : ['analyst', 'reviewer'].includes(role) && name.startsWith('browser_') ? 'browser' as const : undefined,
   };
   const resolve = (policy: typeof selection) => {
     const actual = effectivePolicy(subject, name, policy);
@@ -59,11 +60,11 @@ export function runPermitted(db: Storage, run: RunSummary) {
   if (db.runs.mode === 'replay' && !recordedIssueMatches(run.event, run.workflowId)) return false;
   if (run.version) {
     const graph = db.graphs.get(run.workflowId, run.version.revision).graph;
-    return graph.nodes.every(node => node.type !== 'collect' && node.type !== 'wait' || db.access.enabled(node.parameters.source));
+    return graph.nodes.every(node => { const source = stepSource(node); return !source || db.access.enabled(source); });
   }
   if (run.workflowId !== 'sentry-fix') return true;
-  // Outside the test profile the repository of the run is checked by companyFix.
-  if (db.runs.mode === 'replay' && !db.access.repo(localProject.id) || !db.access.enabled('sentry')) return false;
+  // The released app has no «Разбор ошибок» (S8-04).
+  if (db.runs.mode !== 'replay' || !db.access.repo(localProject.id) || !db.access.enabled('sentry')) return false;
   const step = db.runs.detail(run.id).steps.at(-1);
   if (!db.access.application() && (step?.kind === 'verify' || step?.kind === 'permission' && step.status !== 'completed')) return false;
   if (!db.access.application() && step?.kind === 'permission' &&

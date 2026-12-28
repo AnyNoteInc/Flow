@@ -1,0 +1,13 @@
+.update-card { display: grid; gap: 14px; padding: 18px 20px; border-radius: 16px; background: var(--fill); }
+.update-card[data-new] { background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); }
+.update-card > div:first-child { display: grid; gap: 4px; }
+.update-card h3 { font: var(--title-medium); }
+.update-card p { font: var(--body-medium); }
+.update-card small { color: var(--secondary); font: var(--body-small); }
+.update-card[data-new] small { color: inherit; opacity: .8; }
+.update-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.update-card progress { appearance: none; width: 100%; height: 6px; border: 0; border-radius: 3px; overflow: hidden; background: var(--surface); }
+.update-card progress::-webkit-progress-bar { background: var(--surface); }
+.update-card progress::-webkit-progress-value { border-radius: 3px; background: var(--primary); }
+.update-card details > summary { width: fit-content; cursor: pointer; font: var(--label-large); }
+.update-card details > .markdown { margin-top: 12px; padding: 14px 16px; border-radius: 12px; background: var(--surface); color: var(--text); }

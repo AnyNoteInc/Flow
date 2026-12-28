@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { IExecuteFunctions, INodeExecutionData, INodeTypeDescription } from 'n8n-workflow';
-import { graphStep, nodeRequest, nodeResult, runId, stepSilenceMs, type NodeRequest, type NodeResult } from '@flow/shared';
+import { afterWait, graphStep, nodeRequest, nodeResult, runId, stepSilenceMs, type NodeRequest, type NodeResult } from '@flow/shared';
 
 interface Bridge {
   port: number;
@@ -10,8 +10,11 @@ interface Bridge {
 // Solo: the sidecar launcher installs the loopback bridge as a frozen global. Team: the worker's
 // environment names the team core on the internal network and a file with the node token.
 // TODO(open-question-8): HTTPS to the team core on the real server.
+const bridgeHere = () => (globalThis as typeof globalThis & { __flowBridge?: Bridge }).__flowBridge;
+/** Not the team server: only here the core can resume a parked step of an agent. */
+export const inApplication = () => !!bridgeHere();
 function endpoint() {
-  const local = (globalThis as typeof globalThis & { __flowBridge?: Bridge }).__flowBridge;
+  const local = bridgeHere();
   if (local) return { url: 'http://127.0.0.1:' + local.port + '/v1/step', token: local.token };
   const origin = process.env.FLOW_TEAM_BRIDGE;
   const file = process.env.FLOW_TEAM_BRIDGE_TOKEN_FILE;
@@ -47,7 +50,7 @@ export async function step(ctx: IExecuteFunctions, allowed: NodeRequest['kind'][
   const kind = allowed.length === 1 ? allowed[0] : ctx.getNodeParameter('operation', 0);
   if (!allowed.some(item => item === kind)) throw new Error('Invalid node operation');
   const nodeId = graphStep.safeParse(kind).success ? ctx.getNode().id : undefined;
-  const response = kind === 'compose' ? ctx.getInputData()[0]?.json.response : undefined;
+  const response = (afterWait as readonly unknown[]).includes(kind) ? ctx.getInputData()[0]?.json.response : undefined;
   const request = nodeRequest.parse({ nodeId, runId: inputId(ctx), kind, executionId: ctx.getExecutionId(), resumeUrl, preview, response });
   // Counted in ticks, not elapsed time: after the computer sleeps, one late tick is not silence.
   const silence = new AbortController();

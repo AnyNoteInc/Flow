@@ -12,7 +12,8 @@ export interface ServerOptions {
   gatewayToken?: string;
   // S6-17.3e4: the core's permission for this one process of tools. The profile maps these variables to gateway headers.
   lease?: { grantToken: string; threadId: string; session: string };
-  disablePlugins?: boolean;
+  /** Settings of this one process, as arguments: the runtime of Computer Use (S8-08). */
+  settings?: readonly string[];
   credentials?: 'keyring' | 'ephemeral';
   /** S7-06: a server for terminals only: no sign-in, memory or MCP servers of the chat profile. */
   bare?: boolean;
@@ -53,7 +54,9 @@ export function stdioTransport(options: ServerOptions): Transport {
   const bypass = [env.NO_PROXY, process.env.no_proxy, '127.0.0.1', 'localhost', '::1'].filter(Boolean).join(',');
   env.NO_PROXY = env.no_proxy = bypass;
   const args = ['app-server', '--stdio', '--strict-config'];
-  if (options.disablePlugins) args.push('-c', 'features.plugins=false', '-c', 'features.computer_use=false');
+  // Said again on the command line: a changed config.toml would not bring a plugin back.
+  args.push('-c', 'features.plugins=false', '-c', 'features.computer_use=false');
+  if (options.settings) args.push(...options.settings);
   if (options.bare) args.push('-c', 'cli_auth_credentials_store="ephemeral"', '-c', 'features.memories=false', '-c', 'mcp_servers={}');
   const child = spawn(binary, args, {
     cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],

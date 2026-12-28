@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
+import Database from 'better-sqlite3';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { sessionUndoMs } from '@flow/shared';
 import { launch } from './support/launch.mjs';
+import { becomes } from './support/becomes.mjs';
 
 const shots = process.env.FLOW_E2E_SHOTS;
 
@@ -17,7 +21,7 @@ test('chat sessions are listed, searched, continued, renamed, pinned, archived a
       page = await desktop.firstWindow();
       page.setDefaultTimeout(8000);
       await page.setViewportSize({ width: 1440, height: 900 });
-      await page.getByRole('link', { name: 'Обзор', exact: true }).click();
+      await page.getByRole('link', { name: 'Чат', exact: true }).click();
       await page.getByRole('combobox', { name: 'Маршрут чата' }).waitFor();
     };
     const shot = async name => { if (shots) await page.screenshot({ path: join(shots, name + '.png'), scale: 'css' }); };
@@ -31,7 +35,7 @@ test('chat sessions are listed, searched, continued, renamed, pinned, archived a
     const say = async (text, count) => {
       await page.getByRole('textbox', { name: 'Сообщение', exact: true }).fill(text);
       await page.getByRole('button', { name: 'Отправить сообщение' }).click();
-      await page.waitForFunction(async n => {
+      await becomes(page, async n => {
         const { busy, messages } = await window.flow.chat.state('main');
         return !busy && messages.length === n;
       }, count);
@@ -44,10 +48,15 @@ test('chat sessions are listed, searched, continued, renamed, pinned, archived a
       assert.deepEqual(await titles(), expected);
     };
     const heading = () => page.locator('.chat-title h2').innerText();
+    const stored = (sql, ...values) => {
+      const runtime = new Database(join(home, 'state/runtime.db'), { readonly: true, fileMustExist: true });
+      try { return runtime.prepare(sql).pluck().all(...values); } finally { runtime.close(); }
+    };
 
-    // A new session shows the day: what works, what waits and what starts next.
+    // A new session of an idle profile has nothing to report: no empty tiles.
     await list().getByText('Здесь появятся ваши сессии.').waitFor();
-    for (const name of ['Сейчас работают', 'Ждут вас', 'Дальше по расписанию']) await page.getByRole('region', { name }).waitFor();
+    await page.getByRole('heading', { name: 'Начните разговор' }).waitFor();
+    assert.equal(await page.getByRole('group', { name: 'Сводка' }).count(), 0);
     assert.equal(await heading(), 'Новая сессия');
     await shot('sessions-new');
 
@@ -101,17 +110,28 @@ test('chat sessions are listed, searched, continued, renamed, pinned, archived a
     await shot('sessions-undo');
     await list().getByRole('button', { name: 'Вернуть', exact: true }).click();
     await row('Валюта в отчётах').click();
-    await page.waitForFunction(async () => (await window.flow.chat.state('main')).messages.length === 4);
+    await becomes(page, async () => (await window.flow.chat.state('main')).messages.length === 4);
 
     // A restart keeps the sessions and finishes a deletion that was under way.
     await act('Проверка связи', 'Удалить');
     await list().getByText('Сессия удалена').waitFor();
+    const [removed] = stored("SELECT id FROM threads WHERE source='chat' AND removed_at IS NOT NULL");
+    const codexThreads = stored('SELECT id FROM codex_threads WHERE thread_id=?', removed);
+    assert.ok(codexThreads.length >= 1, 'The session has a Codex thread');
     await desktop.close();
     await start();
     await row('Валюта в отчётах').click();
     await page.getByRole('article').filter({ hasText: 'Показывай суммы в рублях' }).first().waitFor();
     await listed(['Валюта в отчётах']);
     await say('Проверка связи', 6);
+    // After the time to undo, the text of the deleted session leaves runtime.db, and its Codex threads leave the list of
+    // threads to delete only once the host's thread/delete was answered.
+    for (let i = 0; i < (sessionUndoMs + 20_000) / 250 && (stored('SELECT id FROM threads WHERE id=?', removed).length ||
+      stored('SELECT id FROM codex_threads WHERE thread_id=?', removed).length); i++) await delay(250);
+    assert.deepEqual(stored('SELECT id FROM threads WHERE id=?', removed), []);
+    assert.deepEqual(stored('SELECT id FROM messages WHERE thread_id=?', removed), []);
+    assert.deepEqual(stored('SELECT id FROM chat_requests WHERE thread_id=?', removed), []);
+    assert.deepEqual(stored('SELECT thread_id FROM codex_threads WHERE id IN (' + codexThreads.map(() => '?').join() + ')', ...codexThreads), []);
 
     // The model and the effort count from the next message and stay with the session.
     const picker = () => page.getByRole('button', { name: 'Модель и усилие' });
@@ -120,7 +140,7 @@ test('chat sessions are listed, searched, continued, renamed, pinned, archived a
     await picker().click();
     await page.getByRole('menuitemradio', { name: /^Запись · подробная/ }).click();
     await page.getByRole('menuitemradio', { name: /^Очень высокое/ }).click();
-    await page.waitForFunction(async () => (await window.flow.chat.state('main')).model?.effort === 'xhigh');
+    await becomes(page, async () => (await window.flow.chat.state('main')).model?.effort === 'xhigh');
     await shot('sessions-model');
     await page.keyboard.press('Escape');
     assert.deepEqual(await chosen(), { model: 'replay-deep', effort: 'xhigh' });
@@ -153,14 +173,15 @@ test('chat sessions are listed, searched, continued, renamed, pinned, archived a
     await desktop.close();
     await start();
     await row('Валюта в отчётах').click();
-    await page.waitForFunction(async () => (await window.flow.chat.state('main')).messages.length === 6);
+    await becomes(page, async () => (await window.flow.chat.state('main')).messages.length === 6);
     assert.deepEqual(await chosen(), { model: 'replay-deep', effort: 'xhigh' });
-    assert.match(await context().getAttribute('aria-label'), /из 200 тыс\. токенов$/);
+    // The core knows the session a moment before the screen has drawn it.
+    await page.getByRole('button', { name: /^Контекст сессии: .*из 200 тыс\. токенов$/ }).waitFor();
     await list().getByRole('button', { name: 'Новая сессия' }).click();
-    await page.waitForFunction(async () => (await window.flow.chat.state('main')).messages.length === 0);
+    await becomes(page, async () => (await window.flow.chat.state('main')).messages.length === 0);
     assert.equal(await chosen(), undefined);
     await row('Валюта в отчётах').click();
-    await page.waitForFunction(async () => (await window.flow.chat.state('main')).messages.length === 6);
+    await becomes(page, async () => (await window.flow.chat.state('main')).messages.length === 6);
 
     // In a narrow window the list lies over the chat and leaves after a choice.
     await page.setViewportSize({ width: 860, height: 600 });
@@ -184,7 +205,7 @@ test('chat sessions are listed, searched, continued, renamed, pinned, archived a
     await panel().getByRole('button', { name: 'Закрыть панель' }).click();
     await page.getByRole('button', { name: 'Показать список сессий' }).click();
     await list().getByRole('button', { name: 'Новая сессия' }).click();
-    await page.waitForFunction(async () => (await window.flow.chat.state('main')).messages.length === 0);
+    await becomes(page, async () => (await window.flow.chat.state('main')).messages.length === 0);
     assert.equal(await list().count(), 0);
     await shot('sessions-narrow-new');
     assert.equal(await fits(), true);

@@ -22,11 +22,11 @@ testProfiles('profiles detect conflicts, recover checked instructions and requir
       });
       const rows = () => page.evaluate(async s => (await window.flow.profiles.list(s)).rows, session);
       const button = name => page.getByRole('button', { name, exact: true });
-      const select = page.getByRole('combobox', { name: 'Профиль или скилл' });
       const markdown = page.getByRole('textbox', { name: 'Текст Markdown' });
       const profile = page.getByRole('article', { name: 'Профиль reviewer' });
+      // S7-12: «Расширения» list the roles and profiles; the skills have their own tab.
       await page.evaluate(() => { location.hash = '#/extensions'; });
-      await choose(select, 'profile/reviewer');
+      await page.getByRole('listbox', { name: 'Роли и профили' }).locator('[data-item="profile/reviewer"]').click();
       await profile.getByText('Встроен', { exact: true }).waitFor();
       await button('Создать свою копию').click();
       await markdown.fill(text);
@@ -56,6 +56,7 @@ testProfiles('profiles detect conflicts, recover checked instructions and requir
       await profile.getByText(/Проверь сроки/).waitFor();
       await button('Отклонить версию').click();
       await profile.getByText('Отключён').waitFor();
+      await page.evaluate(() => { location.hash = '#/extensions/skills'; });
       await button('Новый скилл').click();
       await button('Сохранить файл').click();
       const skill = page.getByRole('article', { name: 'Скилл checklist' });
@@ -84,9 +85,6 @@ testProfiles('profiles detect conflicts, recover checked instructions and requir
       await skill.getByText('Подтверждён', { exact: true }).waitFor();
       await writeFile(join(dir, 'references/guide.md'), 'Другая версия.');
       await skill.getByText('Нужно подтверждение').waitFor();
-      await page.getByRole('link', { name: 'Настройки', exact: true }).click();
-      await button('Агенты и скиллы').click();
-      await choose(select, 'skill/checklist');
       await button('Отклонить версию').click();
       await skill.getByText('Отключён').waitFor();
       assert.equal((await rows()).find(row => row.name === 'checklist').status, 'revoked');

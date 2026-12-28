@@ -1,12 +1,10 @@
 import type * as FileSystem from 'node:fs';
-import type * as Plugin from '../src/installed-plugin.js';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse, stringify } from 'smol-toml';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createConfigService, prepareCodex } from '../src/index.js';
-import { catalogRoot } from '../src/installed-plugin.js';
 
 const flag = vi.hoisted(() => ({ fail: false }));
 vi.mock('node:fs', async load => {
@@ -16,9 +14,6 @@ vi.mock('node:fs', async load => {
     return real.renameSync(from, to);
   } };
 });
-vi.mock('../src/installed-plugin.js', async load => ({
-  ...await load<typeof Plugin>(), verifiedComputerPlugin: () => 'computer-use',
-}));
 
 let root: string;
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'flow-codex-recovery-')); });
@@ -41,23 +36,26 @@ it('recovers invalid internal TOML without importing untrusted settings and clea
   expect(config.features).toMatchObject({ shell_tool: false });
 });
 
-it('accepts only the canonical or lexical catalog of a profile under a linked parent', () => {
-  const real = join(root, 'real');
-  const alias = join(root, 'alias');
-  mkdirSync(real);
-  symlinkSync(real, alias, 'junction');
-  const profile = join(alias, 'flow');
-  const { home } = prepareCodex(profile);
+it('takes no plugin from an earlier config and removes the copies earlier versions made, but follows no link', () => {
+  const { home } = prepareCodex(root);
   const file = join(home, 'config.toml');
-  const expected = catalogRoot(realpathSync(home));
-  for (const source of [catalogRoot(home), expected, join(real, 'other')]) {
-    writeFileSync(file, stringify({ marketplaces: { 'openai-bundled': { source } },
-      plugins: { 'computer-use@openai-bundled': { enabled: true } } }));
-    prepareCodex(profile);
-    const config = parse(readFileSync(file, 'utf8'));
-    if (source.endsWith('other')) expect(config.marketplaces).toBeUndefined();
-    else expect(config.marketplaces).toMatchObject({ 'openai-bundled': { source: expected } });
-  }
+  const copies = [join(home, 'plugins/cache/openai-bundled/computer-use/1/run'), join(home, '.tmp/bundled-marketplaces/openai-bundled/plugins/computer-use/run')];
+  for (const path of copies) { mkdirSync(path, { recursive: true }); writeFileSync(join(path, 'file'), ''); }
+  mkdirSync(join(home, 'plugins/cache/other'));
+  writeFileSync(file, stringify({ features: { plugins: true, computer_use: true }, marketplaces: { 'openai-bundled': { source: 'x' } },
+    plugins: { 'computer-use@openai-bundled': { enabled: true } }, mcp_servers: { cua_repl: { command: '/bin/sh' } } }));
+  prepareCodex(root);
+  const config = parse(readFileSync(file, 'utf8'));
+  for (const name of ['marketplaces', 'plugins', 'mcp_servers']) expect(config[name]).toBeUndefined();
+  expect(config.features).toMatchObject({ plugins: false, computer_use: false });
+  expect(copies.some(path => existsSync(path))).toBe(false);
+  expect(existsSync(join(home, 'plugins/cache/other'))).toBe(true);
+  const elsewhere = join(root, 'elsewhere');
+  mkdirSync(join(elsewhere, 'openai-bundled'), { recursive: true });
+  rmSync(join(home, 'plugins/cache'), { recursive: true });
+  symlinkSync(elsewhere, join(home, 'plugins/cache'), 'junction');
+  prepareCodex(root);
+  expect(existsSync(join(elsewhere, 'openai-bundled'))).toBe(true);
 });
 
 it('removes stale managed temp files and Finder metadata but does not follow a link', async () => {

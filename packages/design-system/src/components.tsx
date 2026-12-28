@@ -10,6 +10,11 @@ export function Field({ className = '', ...props }: ComponentProps<'input'>) {
   return <input className={`flow-field ${className}`} {...props} />
 }
 
+/** A `Field` of several lines; the person can make it taller. */
+export function Textarea({ className = '', rows = 3, ...props }: ComponentProps<'textarea'>) {
+  return <textarea className={`flow-field flow-textarea ${className}`} rows={rows} {...props} />
+}
+
 export function Card({ className = '', ...props }: ComponentProps<'section'>) {
   return <section className={`flow-card ${className}`} {...props} />
 }

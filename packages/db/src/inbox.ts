@@ -12,6 +12,10 @@ function parse(row: Row) {
   const value = inboxSnapshot.parse({ ...row, content: JSON.parse(row.content), createdAt: new Date(row.createdAt).toISOString() });
   return inboxItem.parse({ ...value, digest: digest(JSON.stringify(value)) });
 }
+// A card without an owner is from an older release. After an edit nobody knows whose words it holds.
+const readable = `(i.review_owner=? OR (i.review_owner IS NULL AND NOT EXISTS (
+  SELECT 1 FROM runtime.inbox_items legacy JOIN runtime.approvals a ON a.item_id=legacy.id
+  WHERE legacy.run_id=i.run_id AND a.decision='edit')))`;
 const digest = (snapshot: string) => createHash('sha256').update(snapshot).digest('hex');
 const outcomes = { approve: 'approved', reject: 'rejected', return: 'returned', edit: 'pending' } as const;
 
@@ -21,19 +25,18 @@ export function createInboxStore(db: Database.Database, runs: RunStore) {
     if (!row) throw new Error('Unknown inbox item');
     return parse(row);
   }
-  function list(filter?: InboxFilter) {
+  /** `reader` leaves only what this person may see, before the limit: cards of others take no place from theirs. */
+  function list(filter?: InboxFilter, reader?: { owner?: string }) {
     const status = filter?.status ?? null;
     const id = filter?.runId ?? null;
-    return db.prepare<[string, string | null, string | null, string | null, string | null], Row>(select + `
+    return db.prepare<unknown[], Row>(select + `
       WHERE (? IS NULL OR i.status=?) AND (? IS NULL OR i.run_id=?)
-      AND (i.status!='pending' OR r.status='waiting')
-      ORDER BY (i.status='pending') DESC,i.rowid DESC LIMIT 100`).all(runs.mode, status, status, id, id).map(parse);
+      AND (i.status!='pending' OR r.status='waiting')${reader ? ' AND ' + readable : ''}
+      ORDER BY (i.status='pending') DESC,i.rowid DESC LIMIT 100`)
+      .all(runs.mode, status, status, id, id, ...(reader ? [reader.owner ?? null] : [])).map(parse);
   }
   function visible(id: string, owner?: string) {
-    return !!db.prepare(`SELECT 1 FROM runtime.inbox_items i JOIN runtime.runs r ON i.run_id=r.id
-      WHERE i.id=? AND r.mode=? AND (i.review_owner=? OR (i.review_owner IS NULL AND NOT EXISTS (
-        SELECT 1 FROM runtime.inbox_items legacy JOIN runtime.approvals a ON a.item_id=legacy.id
-        WHERE legacy.run_id=i.run_id AND a.decision='edit')))`)
+    return !!db.prepare('SELECT 1 FROM runtime.inbox_items i JOIN runtime.runs r ON i.run_id=r.id WHERE i.id=? AND r.mode=? AND ' + readable)
       .get(runId.parse(id),runs.mode,owner ?? null);
   }
   function create(id: string, content: ApprovalContent, owner?: string) {

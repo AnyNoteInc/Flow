@@ -1,13 +1,11 @@
-import Database from 'better-sqlite3';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { launch } from './support/launch.mjs';
-import { until } from './support/workflow.mjs';
+import { fixCard, runSession } from './support/session-run.mjs';
 
 const shots = process.env.FLOW_E2E_SHOTS;
 
@@ -20,10 +18,7 @@ test('the work panel lists the changes of a run the session started and shows ea
     const page = await app.firstWindow();
     page.setDefaultTimeout(8000);
     await page.setViewportSize({ width: 1440, height: 900 });
-    const card = await until(page, async () => {
-      if ((await window.flow.runs.list()).some(run => run.status === 'failed')) throw new Error('PAY-241 failed');
-      return (await window.flow.inbox.list({ status: 'pending' }))[0];
-    }, null, 90_000);
+    const card = await fixCard(page);
     // What the agent of the run changed is still in its worktree, waiting for the decision; more files join it.
     const tree = join(home, 'workspace', 'worktrees', card.runId);
     await writeFile(join(tree, 'Заметки к исправлению.md'), 'Проверить повторный платёж\n');
@@ -31,23 +26,7 @@ test('the work panel lists the changes of a run the session started and shows ea
     await writeFile(join(tree, 'payments.log'), 'платёж принят\n'.repeat(20_000));
 
     // A session of this person that started the run.
-    await page.getByRole('link', { name: 'Обзор', exact: true }).click();
-    await page.getByRole('button', { name: 'Проверка связи', exact: true }).click();
-    await page.getByRole('button', { name: 'Отправить сообщение' }).click();
-    await page.waitForFunction(async () => (await window.flow.chat.state('main')).messages.length === 2);
-    const db = new Database(join(home, 'state', 'runtime.db'), { fileMustExist: true });
-    try {
-      const { owner } = db.prepare("SELECT owner FROM threads WHERE source='chat' LIMIT 1").get();
-      const id = randomUUID(), now = Date.now();
-      db.prepare(`INSERT INTO threads(id,owner,mode,source,route,created_at,updated_at,title) VALUES(?,?,'replay','chat','{"kind":"personal"}',?,?,?)`)
-        .run(id, owner, now, now, 'Исправление PAY-241');
-      const link = { kind: 'run', id: 'night-errors', version: { revision: 1, digest: 'd'.repeat(64) }, runId: card.runId };
-      for (const message of [{ role: 'user', text: 'Исправь двойное списание' }, { role: 'assistant', text: 'Запустил исправление.', links: [link] }])
-        db.prepare('INSERT INTO messages(id,thread_id,role,content,ts) VALUES(?,?,?,?,?)').run(randomUUID(), id, message.role, JSON.stringify(message), now);
-    } finally { db.close(); }
-    await page.getByRole('region', { name: 'Сессии' }).getByRole('button', { name: 'Новая сессия' }).click();
-    await page.getByRole('region', { name: 'Сессии' }).getByRole('button', { name: /^Исправление PAY-241/ }).click();
-    await page.waitForFunction(async () => (await window.flow.chat.state('main')).messages.length === 2);
+    await runSession(page, home, card.runId);
 
     await page.getByRole('button', { name: 'Рабочая панель' }).click();
     const panel = page.getByRole('complementary', { name: 'Рабочая панель' });

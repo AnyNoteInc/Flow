@@ -8,24 +8,28 @@ import type { Transport } from '@flow/codex-client';
 import { createConfigService } from '@flow/config';
 import { openStorage, type Storage } from '@flow/db';
 import { createRedactor, createSessionLogger } from '@flow/logging';
+import { createScreenLock } from '@flow/screen';
 import { defaultPolicy, toolAuthority, type ExternalOperation, type ToolAudit, type ToolCatalog } from '@flow/mcp';
 import { startGateway } from '@flow/mcp-gateway/server';
-import { toolAlias, type ChatState, type InternalTool, type ToolLease, type ToolSubject } from '@flow/shared';
+import { toolAlias, type ChatState, type ComputerCard, type InternalTool, type ToolLease, type ToolSubject } from '@flow/shared';
 import { createHost } from '../../codex-host/dist/host.js';
-import { startAgent } from './agent';
+import { startAgent, writtenSoFar } from './agent';
+import { computerAccess, type ComputerAccess } from './computer-access';
 
 // S6-17.3e4: gateway tools outside the test profile. The core's agent, codex-host, the gateway and the
 // authority are the real ones. Only the app-server is replaced. Like the pinned Codex 0.179.0 it reads the
 // lease from its environment once, lists the tools when a thread opens and sends no ticket of its own.
 const fork = vi.hoisted(() => vi.fn());
-vi.mock('electron', () => ({ utilityProcess: { fork }, app: { isPackaged: true }, shell: {}, dialog: { showMessageBox: async () => ({ response: 1 }) } }));
-vi.mock('./computer', () => ({ monitorComputer: () => ({ handlers: {}, installing: () => false, close: vi.fn() }) }));
+vi.mock('electron', () => ({ utilityProcess: { fork }, app: { isPackaged: true, on: vi.fn(), off: vi.fn() }, shell: {}, dialog: { showMessageBox: async () => ({ response: 1 }) } }));
+const usable = vi.hoisted(() => vi.fn<() => Promise<string | undefined>>());
+vi.mock('./computer', () => ({ computerStatus: () => ({ handlers: {}, usable, status: vi.fn(async () => ({})), close: vi.fn(), accountChanged: vi.fn() }) }));
 
 type Rpc = { id?: number; method: string; params?: Record<string, unknown> };
 // What this fake Codex keeps on disk between its processes.
 let stored: Set<string>;
 interface Server { lease?: ToolLease; sent: Rpc[]; tools: string[]; closed: boolean; outputs: unknown[]; delayRefresh(): Promise<() => void> }
-let servers: Server[], script: { name: string; arguments: Record<string, unknown> }[], hang: boolean;
+type Step = { name: string; arguments: Record<string, unknown> } | { ask: string; app?: string } | { write: string };
+let servers: Server[], script: Step[], hang: boolean;
 let held: Promise<void>;
 let gateway: Awaited<ReturnType<typeof startGateway>>;
 let childOwner: string, beforeIdentity: number[];
@@ -38,7 +42,8 @@ async function mcp(lease: ToolLease | undefined, method: string, params: object)
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
   return await response.json() as { result?: { tools?: { name: string }[]; structuredContent?: unknown }; error?: unknown };
 }
-function appServer(home: string, lease?: ToolLease): Transport {
+function appServer(home: string, lease?: ToolLease, computer?: string): Transport {
+  const asked = new Map<number, (action?: string) => void>();
   let receive: (message: unknown) => void;
   let firstAccount = true;
   let delayed: ((resume: () => void) => void) | undefined;
@@ -52,7 +57,8 @@ function appServer(home: string, lease?: ToolLease): Transport {
     start(listener) { receive = listener; },
     async close() { server.closed = true; },
     send(raw) {
-      const { id, method, params = {} } = raw as Rpc;
+      const { id, method, params = {}, result: reply } = raw as Rpc & { result?: { action?: string } };
+      if (!method) { asked.get(id!)?.(reply?.action); return; }
       server.sent.push(raw as Rpc);
       const respond = (result: unknown) => queueMicrotask(() => receive({ id, result }));
       switch (method) {
@@ -75,6 +81,10 @@ function appServer(home: string, lease?: ToolLease): Transport {
           return;
         }
         case 'thread/memory/read': return respond({ summary: null });
+        // S7-13: the core asks which servers a chat thread got.
+        case 'mcpServerStatus/list': return respond({ data: lease ? [{ name: 'flow', runtimeStatus: 'connected', tools: {} },
+          ...(computer ? [{ name: 'cua_repl', runtimeStatus: 'connected', tools: { js: {} } }] : [])] : [], nextCursor: null });
+        case 'mcpServer/tool/call': return respond({ content: [] });
         case 'thread/unsubscribe': return respond({ status: 'unsubscribed' });
         case 'thread/delete':
           if (!stored.delete(String(params.threadId))) return queueMicrotask(() => receive({ id, error: { code: -32600, message: 'no rollout found for thread id ' + String(params.threadId) } }));
@@ -87,7 +97,9 @@ function appServer(home: string, lease?: ToolLease): Transport {
           stored.add(thread);
           void mcp(lease, 'tools/list', {}).then(({ result }) => {
             server.tools = result!.tools!.map(tool => tool.name);
-            respond({ thread: { id: thread }, model: 'gpt-6.3-astra', cwd: params.cwd, approvalPolicy: 'never', sandbox: { type: 'readOnly', networkAccess: false } });
+            const profile = (params.config as Record<string, unknown> | undefined)?.default_permissions;
+            respond({ thread: { id: thread }, model: 'gpt-6.3-astra', cwd: params.cwd, approvalPolicy: params.approvalPolicy, approvalsReviewer: 'user',
+              sandbox: { type: 'readOnly', networkAccess: false }, ...(profile ? { activePermissionProfile: { id: profile } } : {}) });
           });
           return;
         }
@@ -96,7 +108,21 @@ function appServer(home: string, lease?: ToolLease): Transport {
           respond({ turn: { id: turnId, status: 'inProgress' } });
           if (hang) return;
           void (async () => {
+            await new Promise(resolve => setImmediate(resolve));
             for (const call of script) {
+              if ('write' in call) {
+                receive({ method: 'item/agentMessage/delta', params: { threadId, turnId, itemId: 'text', delta: call.write } });
+                await new Promise(resolve => setTimeout(resolve, 260));
+                continue;
+              }
+              if ('ask' in call) {
+                const question = 5000 + server.outputs.length;
+                receive({ id: question, method: 'mcpServer/elicitation/request', params: { threadId, turnId, serverName: 'cua_repl', mode: 'form', message: 'Allow?',
+                  requestedSchema: { type: 'object', properties: {} }, _meta: { codex_approval_kind: 'mcp_tool_call', connector_id: 'computer-use', tool_name: call.ask,
+                    tool_params: { app: call.app ?? 'com.apple.mail' }, tool_params_display: [{ name: 'app', value: 'Почта' }] } } });
+                server.outputs.push(await new Promise(resolve => asked.set(question, resolve)));
+                continue;
+              }
               const { result, error } = await mcp(lease, 'tools/call', call);
               server.outputs.push(error ? 'refused' : result!.structuredContent);
             }
@@ -123,7 +149,8 @@ let home: string, db: Storage, agent: ReturnType<typeof startAgent>, host: Retur
 let config: ReturnType<typeof createConfigService>, logs: ReturnType<typeof createSessionLogger>, authority: ReturnType<typeof toolAuthority>;
 let audit: ToolAudit[], denied: Set<InternalTool>;
 let external: (subject: ToolSubject) => ExternalOperation[];
-const personalMcp = vi.fn<(owner: string) => boolean>();
+let programs: ComputerAccess;
+const publish = vi.fn();
 const before = process.resourcesPath, digest = 'd'.repeat(64), card = randomUUID();
 const run = { id: randomUUID(), workflowId: 'night-errors' };
 beforeEach(async () => {
@@ -131,7 +158,8 @@ beforeEach(async () => {
   vi.stubGlobal('CODEX_VERSION', 'test');
   stored = new Set(); servers = []; script = []; audit = []; hang = false; held = Promise.resolve();
   childOwner = 'employee'; beforeIdentity = [];
-  personalMcp.mockReset().mockReturnValue(false);
+  usable.mockReset().mockResolvedValue(undefined);
+  publish.mockReset();
   external = () => [];
   denied = new Set();
   const created = new Set<string>();
@@ -145,7 +173,7 @@ beforeEach(async () => {
   add('memory_search', () => ({ items: [], count: 0 }));
   add('watch_create', () => ({ id: card }), true);
   add('browser_read', () => ({ lines: [] }));
-  authority = toolAuthority({ operations: () => operations, sensitive: () => false, lifetime: 310_000,
+  authority = toolAuthority({ operations: () => ({ ...operations, ...programs.tools }), sensitive: () => false, lifetime: 310_000,
     isolated: () => true, external: subject => external(subject),
     policy: (_, name) => denied.has(name) ? 'deny' : defaultPolicy(name), current: subject => agent.activeSubject(subject), audit: entry => audit.push(entry) });
   gateway = await startGateway(() => authority.denied(), frame => authority.respond(frame));
@@ -161,17 +189,19 @@ beforeEach(async () => {
     const { CODEX_HOME, FLOW_CHAT_CWD } = options.env;
     const worker = Object.assign(new EventEmitter(), { kill: vi.fn(), postMessage(message: unknown) { void host.handle(message); } });
     host = createHost({ home: CODEX_HOME, cwd: FLOW_CHAT_CWD, version: 'test', transport: () => appServer(CODEX_HOME),
-      live: (_sealed, _runs, lease) => appServer(CODEX_HOME, lease), post: message => queueMicrotask(() => worker.emit('message', message)) });
+      live: (_runs, lease, computer) => appServer(CODEX_HOME, lease, computer), post: message => queueMicrotask(() => worker.emit('message', message)) });
     return worker;
   });
   start(true);
   await agent.status();
 });
 function start(tools: boolean) {
-  agent = startAgent({ home, config, redactor: createRedactor(), logs, publish: vi.fn(), readMemory: () => ({ memoryEnabled: true }), vault: { put: vi.fn(), resolve: vi.fn(), remove: vi.fn(), drain: vi.fn() },
+  programs = computerAccess({ store: db.computer, owner: generation => agent.owner(generation), own: ['org.flow.desktop'], enabled: () => true,
+    redact: text => text, withScreen: createScreenLock(), changed: vi.fn(), log: vi.fn(), decided: (...args) => agent.decided(...args) });
+  agent = startAgent({ home, config, redactor: createRedactor(), logs, publish, programs, readMemory: () => ({ memoryEnabled: true }), vault: { put: vi.fn(), resolve: vi.fn(), remove: vi.fn(), drain: vi.fn() },
     ...(tools && { tools: authority, endpoint: gateway.endpoint }),
-    conversations: { history: db.chats, repo: () => false, kinds: ['personal', 'process', 'design', 'watch', 'mcp'], facts: () => '{"connections":[{"name":"sentry"}]}',
-      personalMcp, disconnect: vi.fn(), targets: () => [], dispatch: vi.fn() } });
+    conversations: { history: db.chats, repo: () => false, kinds: ['personal', 'process', 'branch'],
+      disconnect: vi.fn(), targets: () => [], dispatch: vi.fn() } });
 }
 afterEach(async () => {
   await agent.close();
@@ -185,9 +215,6 @@ afterEach(async () => {
 });
 
 const chat = () => agent.handlers['chat.state']!('main') as ChatState;
-async function open(kind: 'design' | 'watch' | 'personal' | 'mcp') {
-  await agent.handlers['chat.route']!({ threadId: 'main', generation: chat().generation, route: { kind } });
-}
 async function say(text: string) {
   await agent.handlers['chat.send']!({ threadId: 'main', requestId: randomUUID(), text, generation: chat().generation });
   await vi.waitFor(() => expect(chat().busy).toBe(false));
@@ -197,22 +224,20 @@ const leased = () => servers.filter(server => server.lease);
 const create = (id: string) => ({ name: 'workflow_create', arguments: { graph: { id } } });
 
 it('builds a process in a live chat, and takes the links from the core, not from the answer', async () => {
-  await open('design');
   script = [create('night-errors'), { name: 'workflow_publish', arguments: { id: 'night-errors' } }];
   expect(await say('Собирай ошибки по ночам')).toMatchObject({ role: 'assistant', text: 'Готово, черновик создан.', links: [
     { kind: 'draft', id: 'night-errors', version: { revision: 1, digest } }, { kind: 'decision', cardId: card }] });
   const [server] = leased();
   expect(server!.tools).toEqual(expect.arrayContaining(['workflow_create', 'workflow_get', 'workflow_publish']));
-  expect(server!.tools).not.toContain('memory_search');
-  expect(server!.tools).not.toContain('watch_create');
+  expect(server!.tools).toEqual(expect.arrayContaining(['memory_search', 'watch_create', 'browser_read', 'confirm_action']));
   const thread = server!.sent.find(item => item.method === 'thread/start')!.params!;
-  expect(thread).toMatchObject({ sandbox: 'read-only', approvalPolicy: 'never', config: { 'features.memories': false, 'features.shell_tool': false, 'features.plugins': false } });
-  expect(thread.developerInstructions).toContain('{"connections":[{"name":"sentry"}]}');
+  expect(thread).toMatchObject({ sandbox: 'read-only', approvalPolicy: 'never', config: { 'features.memories': true, 'features.shell_tool': false, 'features.plugins': false } });
+  // Flow's own processes are not somebody else's text: the chat stays remembered.
+  expect(chat()).toMatchObject({ memoryEnabled: true, memoryAvailable: true });
   expect(JSON.stringify(server!.sent)).not.toContain(server!.lease!.grantToken);
 });
 
 it('keeps one conversation in one process, and its key opens nothing between turns', async () => {
-  await open('design');
   await say('Первый вопрос');
   const lease = leased()[0]!.lease!;
   expect((await mcp(lease, 'tools/list', {})).result!.tools).toEqual([]);
@@ -225,7 +250,6 @@ it('keeps one conversation in one process, and its key opens nothing between tur
 });
 
 it('starts a new conversation with a new key and closes the old process', async () => {
-  await open('design');
   await say('Первый вопрос');
   await agent.handlers['chat.new']!();
   await say('Другая задача');
@@ -236,7 +260,6 @@ it('starts a new conversation with a new key and closes the old process', async 
 });
 
 it('reopens the conversation when the core changed its key', async () => {
-  await open('design');
   await say('Первый вопрос');
   authority.resetChats();
   script = [create('after')];
@@ -279,11 +302,10 @@ it('continues an earlier session in its own Codex thread, and retells it when Co
   await agent.handlers['chat.cancel']!('main');
 });
 
-it('keeps the model, the effort and the context usage with the session, in every kind of chat', async () => {
+it('keeps the model, the effort and the context usage with the session, with tools', async () => {
   const identity = () => ({ threadId: 'main', generation: chat().generation });
   const pick = (model: string, effort?: string) => agent.handlers['chat.model']!({ ...identity(), model, ...(effort && { effort }) });
-  // A chat with tools has an app-server of its own.
-  const last = (tools = false) => servers.filter(server => !!server.lease === tools).flatMap(server => server.sent).findLast(item => item.method === 'turn/start')!.params!;
+  const last = () => leased().flatMap(server => server.sent).findLast(item => item.method === 'turn/start')!.params!;
   await say('Без выбора');
   expect(last()).not.toHaveProperty('model');
   expect(chat().context).toEqual({ tokens: 62_000, window: 272_000 });
@@ -307,11 +329,9 @@ it('keeps the model, the effort and the context usage with the session, in every
   await agent.handlers['chat.new']!();
   expect(chat()).not.toHaveProperty('model');
   expect(chat()).not.toHaveProperty('context');
-  // A model chosen before the first message stays when the kind of the chat is chosen after it.
   await pick('gpt-6.3-astra', 'high');
-  await open('design');
   await say('Создай процесс');
-  expect(last(true)).toMatchObject({ model: 'gpt-6.3-astra', effort: 'high' });
+  expect(last()).toMatchObject({ model: 'gpt-6.3-astra', effort: 'high' });
   // The earlier session comes back with the choice made after its last message.
   await agent.handlers['chat.open']!({ ...identity(), id: first });
   expect(chat()).toMatchObject({ model: { model: 'gpt-6.2-sol', effort: 'high' }, context: { tokens: 62_000, window: 272_000 } });
@@ -320,157 +340,72 @@ it('keeps the model, the effort and the context usage with the session, in every
 });
 
 it('applies a permission changed between turns to the open conversation', async () => {
-  await open('design');
   await say('Первый вопрос');
   denied.add('workflow_create');
   script = [create('forbidden')];
   expect(await say('Создай процесс')).not.toHaveProperty('links');
-  expect(leased()[0]!.outputs).toEqual(['refused']);
+  // Another list of tools: a new process, whose Codex reads it anew (S8-06).
+  expect(leased().at(-1)!.outputs).toEqual(['refused']);
   expect(audit.at(-1)).toMatchObject({ name: 'workflow_create', status: 'denied' });
 });
 
-it('gives the observation chat only its own tools', async () => {
-  await open('watch');
-  script = [{ name: 'watch_create', arguments: {} }, create('sneaky')];
-  expect(await say('Следи за задачей')).toMatchObject({ links: [{ kind: 'watch', watchId: card }] });
-  expect(leased()[0]!.tools).toEqual(['watch_create']);
-  expect(leased()[0]!.outputs[1]).toBe('refused');
+const tracker = (allowed = () => true): ExternalOperation => ({
+  description: { name: toolAlias('tracker', 'search'), description: 'Read issues', inputSchema: { type: 'object' } },
+  parse: args => args, run: () => ({ found: 1 }), policy: () => allowed() ? 'allow' : 'deny' });
+const search = { name: toolAlias('tracker', 'search'), arguments: {} };
+const page = { name: 'browser_read', arguments: {} };
+
+it('goes on with a session about processes, observations or servers in the one chat', async () => {
+  for (const kind of ['design', 'watch', 'mcp'] as const) {
+    const id = randomUUID();
+    db.chats.store(agent.owner()!, id, { kind }, [{ role: 'user', text: 'Раньше' }, { role: 'assistant', text: 'Да' }], { memory: false });
+    await agent.handlers['chat.open']!({ threadId: 'main', generation: chat().generation, id });
+    expect(chat()).toMatchObject({ route: { kind: 'personal' }, session: id });
+    await say('Дальше');
+    expect(leased().at(-1)!.tools).toEqual(expect.arrayContaining(['workflow_create', 'watch_create', 'browser_read']));
+    expect(db.chats.archive(agent.owner()!, id)).toMatchObject({ route: { kind: 'personal' }, messages: [{}, {}, { text: 'Дальше' }, {}] });
+  }
+  await agent.handlers['chat.new']!();
+  expect(chat().route).toEqual({ kind: 'personal' });
 });
 
-it('does not expand a personal conversation opened without an approved server', async () => {
-  await open('personal');
+it.each([['a server', search], ['a page', page]])('stops remembering a session once it holds what %s returned, for good', async (_, call) => {
+  external = () => [tracker()];
   await say('Привет');
-  personalMcp.mockReturnValue(true);
-  await say('Какие инструменты доступны?');
-  expect(personalMcp).toHaveBeenCalledExactlyOnceWith(agent.owner());
-  expect(leased()).toEqual([]);
-  expect(servers.flatMap(server => server.tools)).toEqual([]);
-});
-
-it.each([true, false])('reads approved MCP tools in personal chat with the chosen memory setting (%s)', async enabled => {
-  const name = toolAlias('tracker', 'search');
-  personalMcp.mockReturnValue(true);
-  let allowed = true;
-  external = subject => subject.area === 'mcp' && subject.role === 'chat' ? [{
-    description: { name, description: 'Read issues', inputSchema: { type: 'object' } },
-    parse: args => args, run: () => ({ found: 1 }), policy: () => allowed ? 'allow' : 'deny',
-  }] : [];
-  await open('personal');
-  const setMemory = (value: boolean) => agent.handlers['memory.codex.setForThread']!('main', value);
-  await setMemory(enabled);
-  script = [{ name, arguments: {} }, create('denied')];
-  await say('Найди задачу');
-  expect(chat()).toMatchObject({ memoryEnabled: enabled, memoryAvailable: true });
   const child = leased()[0]!;
-  expect(child.tools).toEqual([name]);
-  expect(child.outputs).toEqual([{ found: 1 }, 'refused']);
-  const thread = child.sent.find(message => message.method === 'thread/start')!.params!;
-  expect(thread).toMatchObject({ config: { 'features.memories': enabled, 'memories.use_memories': enabled,
-    'memories.generate_memories': enabled, 'memories.disable_on_external_context': true, 'features.shell_tool': false } });
-  await setMemory(!enabled);
-  expect(child.sent.findLast(message => message.method === 'thread/memoryMode/set')?.params)
-    .toMatchObject({ mode: enabled ? 'disabled' : 'enabled' });
-  expect(servers[0]!.sent.some(message => message.method === 'thread/memoryMode/set')).toBe(false);
-  personalMcp.mockReturnValue(false);
-  allowed = false;
-  authority.refresh();
-  await say('Повтори поиск');
-  expect(child.outputs.slice(-2)).toEqual(['refused', 'refused']);
-  expect(personalMcp).toHaveBeenCalledExactlyOnceWith(agent.owner());
-  expect(leased()).toHaveLength(1);
-  await agent.handlers['chat.new']!();
-  expect(child.closed).toBe(true);
+  expect(child.tools).toEqual(expect.arrayContaining([search.name, 'browser_read', 'workflow_create']));
+  expect(chat()).toMatchObject({ memoryEnabled: true, memoryAvailable: true });
+  expect(chat()).not.toHaveProperty('external');
+  script = [call];
+  await say('Посмотри');
+  expect(child.outputs).toHaveLength(1);
+  expect(chat()).toMatchObject({ external: true, memoryEnabled: false, memoryAvailable: false });
+  await expect(agent.handlers['memory.codex.setForThread']!('main', true)).rejects.toThrow('Память отключена.');
   script = [];
-  await say('Без подключений');
-  expect(leased()).toHaveLength(1);
-  expect(personalMcp).toHaveBeenCalledTimes(2);
-});
-
-it('never gives tools to a reopened personal session, and does not let Codex learn from it', async () => {
-  const name = toolAlias('tracker', 'search');
-  external = subject => subject.area === 'mcp' ? [{ description: { name, description: 'Read issues', inputSchema: { type: 'object' } },
-    parse: args => args, run: () => ({ found: 1 }), policy: () => 'allow' }] : [];
-  const reopen = (id: string) => agent.handlers['chat.open']!({ threadId: 'main', generation: chat().generation, id });
-  await say('Без инструментов');
-  const plain = chat().session!;
+  await say('Дальше');
+  expect(child.sent.findLast(item => item.method === 'thread/memoryMode/set')!.params).toMatchObject({ mode: 'disabled' });
+  const session = chat().session!;
   await agent.handlers['chat.new']!();
-  personalMcp.mockReturnValue(true);
-  await say('Найди задачу');
-  const tooled = chat().session!;
-  expect(chat().memoryEnabled).toBe(true);
-  expect(leased()).toHaveLength(1);
-  // The approval belongs to the session before, not to the one opened after it.
-  await reopen(plain);
-  expect(chat().memoryEnabled).toBe(true);
-  await say('Дальше без инструментов');
-  await reopen(tooled);
-  expect(chat().memoryEnabled).toBe(false);
-  await say('Что нашлось?');
-  expect(leased()).toHaveLength(1);
-  expect(servers[0]!.sent.findLast(item => item.method === 'thread/resume')!.params).toMatchObject({ config: { 'features.memories': false } });
+  expect(chat()).toMatchObject({ memoryEnabled: true });
+  expect(chat()).not.toHaveProperty('external');
+  await agent.handlers['chat.open']!({ threadId: 'main', generation: chat().generation, id: session });
+  expect(chat()).toMatchObject({ external: true, memoryEnabled: false, memoryAvailable: false });
+  await say('Ещё раз');
+  const next = leased().at(-1)!;
+  expect(next.lease!.grantToken).not.toBe(child.lease!.grantToken);
+  expect(next.sent.find(item => item.method === 'thread/resume')!.params).toMatchObject({ config: { 'features.memories': false } });
 });
 
-it('starts an empty thread when a personal conversation with tools gets a new process', async () => {
-  personalMcp.mockReturnValue(true);
-  await say('Найди задачу');
-  const first = leased()[0]!;
-  expect(first.sent.find(item => item.method === 'thread/start')!.params).toMatchObject({ config: { 'features.memories': true } });
-  // The key of the conversation changes, so its app-server starts again.
-  authority.resetChats();
-  await say('Продолжай');
-  const second = leased()[1]!;
-  expect(first.closed).toBe(true);
-  expect(second.sent.some(item => item.method === 'thread/resume')).toBe(false);
-  expect(second.sent.find(item => item.method === 'thread/start')!.params).toMatchObject({ config: { 'features.memories': true } });
-  expect(second.sent.find(item => item.method === 'turn/start')!.params!.input).toMatchObject([{ text: 'Продолжай' }]);
-  expect(chat().memoryEnabled).toBe(true);
-});
-
-it('keeps the browser and MCP tools in separate personal sessions', async () => {
-  const name = toolAlias('tracker', 'search');
-  external = () => [{ description: { name, description: 'Read issues', inputSchema: { type: 'object' } },
-    parse: args => args, run: () => ({ found: 1 }), policy: () => 'allow' }];
-  personalMcp.mockReturnValue(true);
-  const browser = (enabled: boolean) => agent.handlers['chat.browser']!({ threadId: 'main', generation: chat().generation, enabled });
-  await say('Найди задачу');
-  expect(chat().mcp).toBe(true);
-  expect(leased()[0]!.tools).toEqual([name]);
-  await expect(browser(true)).rejects.toThrow('начните новую');
-  expect(chat()).not.toHaveProperty('browser');
-  // The browser switched on before the first message: no MCP then, nor after it is switched off.
-  await agent.handlers['chat.new']!();
-  expect(chat()).not.toHaveProperty('mcp');
-  await browser(true);
-  await say('Открой страницу');
-  expect(leased()[1]!.tools).toEqual(['browser_read']);
-  expect(chat()).not.toHaveProperty('mcp');
-  await browser(false);
-  await say('Спасибо');
-  expect(leased()).toHaveLength(2);
-  expect(chat().memoryEnabled).toBe(false);
-});
-
-it('lets the person turn memory off after a reset that followed a session with the browser', async () => {
-  await agent.handlers['chat.browser']!({ threadId: 'main', generation: chat().generation, enabled: true });
+it('remembers again after the memory was reset', async () => {
+  script = [page];
   await say('Открой страницу');
   await agent.handlers['memory.codex.reset']!();
   expect(leased()[0]!.closed).toBe(true);
+  script = [];
   await say('Обычный вопрос');
   expect(chat().memoryEnabled).toBe(true);
   await agent.handlers['memory.codex.setForThread']!('main', false);
   expect(chat().memoryEnabled).toBe(false);
-});
-
-it('continues a chat with MCP in its own thread with a new key', async () => {
-  await open('mcp');
-  await say('Проверь задачу');
-  const session = chat().session!, thread = leased()[0]!;
-  await agent.handlers['chat.new']!();
-  await agent.handlers['chat.open']!({ threadId: 'main', generation: chat().generation, id: session });
-  await say('Ещё раз');
-  const child = leased()[1]!;
-  expect(child.lease!.grantToken).not.toBe(thread.lease!.grantToken);
-  expect(child.sent.find(item => item.method === 'thread/resume')!.params).toMatchObject({ config: { 'features.memories': false } });
 });
 
 it('lists and calls an approved external read through live MCP chat and a separate run lease', async () => {
@@ -479,27 +414,22 @@ it('lists and calls an approved external read through live MCP chat and a separa
   const subjects: ToolSubject[] = [];
   external = subject => {
     subjects.push(subject);
-    if (subject.area !== 'mcp' && !subject.runId) return [];
     return [{
       description: { name, description: 'Read issues', inputSchema: { type: 'object' } },
       parse: args => args, run: args => ({ title: args.query, role: subject.role }), policy: () => allowed ? 'allow' : 'deny',
     }];
   };
-  await open('mcp');
-  expect(chat()).toMatchObject({ memoryEnabled: false, memoryAvailable: false });
   const read = { name, arguments: { query: 'example' } };
-  script = [read, create('denied'), { name: 'memory_search', arguments: {} }];
+  script = [read];
   await say('Проверь задачу');
   const chatServer = leased()[0]!;
-  expect(chatServer.tools).toEqual([name]);
-  expect(chatServer.outputs).toEqual([{ title: 'example', role: 'chat' }, 'refused', 'refused']);
+  expect(chatServer.tools).toContain(name);
+  expect(chatServer.outputs).toEqual([{ title: 'example', role: 'chat' }]);
   const thread = chatServer.sent.find(item => item.method === 'thread/start')!.params!;
   expect(thread).toMatchObject({ sandbox: 'read-only', config: {
-    'features.memories': false, 'memories.use_memories': false, 'memories.generate_memories': false,
-    'features.shell_tool': false, 'features.plugins': false, 'web_search': 'disabled',
+    'memories.disable_on_external_context': true, 'features.shell_tool': false, 'features.plugins': false, 'web_search': 'disabled',
   } });
   expect(thread.developerInstructions).toContain('ext_');
-  expect(thread.developerInstructions).not.toContain('sentry');
   expect((await mcp(chatServer.lease, 'tools/call', read)).error).toBeTruthy();
 
   script = [read];
@@ -511,15 +441,16 @@ it('lists and calls an approved external read through live MCP chat and a separa
   expect(step.tools).toContain(name);
   expect(step.outputs).toEqual([{ title: 'example', role: 'analyst' }]);
   expect(beforeIdentity).toEqual([0, 0]);
-  expect(subjects).toMatchObject([{ role: 'chat', area: 'mcp' }, { role: 'analyst', workflowId: run.workflowId, runId: run.id }]);
+  expect(subjects).toMatchObject([{ role: 'chat', area: 'personal' }, { role: 'analyst', workflowId: run.workflowId, runId: run.id }]);
   expect(audit.filter(event => event.name === name && event.status === 'completed')).toHaveLength(2);
   allowed = false;
   authority.refresh();
   await say('Попробуй ещё раз');
-  expect(chatServer.outputs.at(-1)).toBe('refused');
+  expect(leased().at(-1)).toMatchObject({ outputs: ['refused'], tools: expect.not.arrayContaining([name]) });
+  // S8-06: what the person allows again works from the next message, in the same chat.
   allowed = true;
   await say('Повтори поиск');
-  expect(chatServer.outputs.at(-1)).toBe('refused');
+  expect(leased().at(-1)!.outputs.at(-1)).toEqual({ title: 'example', role: 'chat' });
   await agent.handlers['chat.new']!();
   await say('Новый поиск');
   expect(leased().at(-1)!.outputs).toEqual([{ title: 'example', role: 'chat' }]);
@@ -540,7 +471,6 @@ it.each(['main', 'chat', 'step'])('revokes MCP while account/read is still pendi
     },
   }];
   hang = true;
-  await open('mcp');
   const task = { threadId: randomUUID(), role: 'analyst' as const, model: 'default', prompt: 'Проверь задачу',
     input: 'example', scope: { code: false as const, reason: 'none' as const } };
   const running = source === 'step' ?
@@ -568,7 +498,6 @@ it.each(['main', 'chat', 'step'])('revokes MCP while account/read is still pendi
 
 it('denies access before starting any thread when the child signed in as someone else', async () => {
   childOwner = 'someone-else';
-  await open('mcp');
   await say('Проверь задачу');
   expect(chat().error).toBe('unauthorized');
   const task = { threadId: randomUUID(), role: 'analyst' as const, model: 'default', prompt: 'Проверь задачу',
@@ -604,7 +533,6 @@ it('helps with one open process and refuses the others', async () => {
 });
 
 it('stops a turn with the button, keeps the conversation and closes it when the person signs out', async () => {
-  await open('design');
   hang = true;
   const sending = say('Долгая задача');
   await vi.waitFor(() => expect(leased()[0]?.sent.some(item => item.method === 'turn/start')).toBe(true));
@@ -620,11 +548,177 @@ it('stops a turn with the button, keeps the conversation and closes it when the 
   expect(leased()[0]!.closed).toBe(true);
 });
 
-it.each(['design', 'mcp'] as const)('says that the tools are unavailable instead of answering without them (%s)', async kind => {
+it('has a server that was switched on during the session in the next message, in the same thread (S8-06)', async () => {
+  const name = toolAlias('docs', 'search'), read = vi.fn(() => ({ untrustedText: 'PAY-241' }));
+  await say('Привет');
+  external = () => [{ description: { name, description: 'Поиск', inputSchema: { type: 'object' } }, policy: () => 'allow', parse: args => args, run: read }];
+  script = [{ name, arguments: { query: 'PAY-241' } }];
+  await say('Найди PAY-241');
+  const [first, second] = leased();
+  expect([first!.closed, first!.tools.includes(name), second!.tools.includes(name)]).toEqual([true, false, true]);
+  expect(second!.outputs).toEqual([{ untrustedText: 'PAY-241' }]);
+  expect(second!.sent.some(item => item.method === 'thread/resume')).toBe(true);
+  // Nothing changed: the same process goes on.
+  await say('Найди ещё раз');
+  expect(leased()).toHaveLength(2);
+  external = () => [];
+  await say('А теперь?');
+  expect(leased()[2]!.tools).not.toContain(name);
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it('waits for a gateway that starts again, and works through its new address (S8-06)', async () => {
+  await say('Привет');
+  const { session } = chat();
+  agent.decided(session!, { text: 'Человек отклонил карточку.', shown: 'Отклонено.' });
+  const worker = fork.mock.results[0]!.value as EventEmitter & { kill: ReturnType<typeof vi.fn> };
+  worker.kill.mockImplementation(() => { queueMicrotask(() => worker.emit('exit')); });
+  await gateway.close();
+  agent.gatewayLost();
+  expect(worker.kill).toHaveBeenCalledOnce();
+  expect(await agent.status()).toMatchObject({ available: false });
+  expect(fork).toHaveBeenCalledTimes(1);
+  gateway = await startGateway(() => authority.denied(), frame => authority.respond(frame));
+  agent.gatewayBack(gateway.endpoint);
+  await vi.waitFor(async () => expect(await agent.status()).toMatchObject({ available: true }));
+  expect(fork).toHaveBeenCalledTimes(2);
+  // The person is still in the same session, and the agent hears what was decided before the break.
+  await vi.waitFor(() => expect(chat()).toMatchObject({ session, messages: [{ text: 'Привет' }, { role: 'assistant' }, { text: 'Отклонено.' }] }));
+  script = [create('night-errors')];
+  expect(await say('Собирай ошибки по ночам')).toMatchObject({ links: [{ kind: 'draft', id: 'night-errors' }] });
+  expect(JSON.stringify(leased().at(-1)!.sent.filter(item => item.method === 'turn/start'))).toContain('Человек отклонил карточку.');
+});
+
+it('goes on without the tools while the gateway stays away, and takes them back when nothing runs', async () => {
+  const workers = () => fork.mock.results.map(item => item.value as EventEmitter & { kill: ReturnType<typeof vi.fn> });
+  const mortal = () => { for (const worker of workers()) worker.kill.mockImplementation(() => { queueMicrotask(() => worker.emit('exit')); }); };
+  mortal();
+  agent.gatewayLost();
+  agent.gatewayBack();
+  await vi.waitFor(async () => expect(await agent.status()).toMatchObject({ available: true }));
+  mortal();
+  hang = true;
+  await agent.handlers['chat.send']!({ threadId: 'main', requestId: randomUUID(), text: 'Долгий вопрос', generation: chat().generation });
+  await vi.waitFor(() => expect(servers.some(server => server.sent.some(item => item.method === 'turn/start'))).toBe(true));
+  agent.gatewayBack(gateway.endpoint);
+  expect(workers()[1]!.kill).not.toHaveBeenCalled();
+  hang = false;
+  await agent.handlers['chat.cancel']!('main');
+  await vi.waitFor(() => expect(fork).toHaveBeenCalledTimes(3));
+  await vi.waitFor(async () => expect(await agent.status()).toMatchObject({ available: true }));
+  await say('Что ты умеешь?');
+  expect(leased().at(-1)!.tools).toContain('workflow_create');
+});
+
+it('answers without tools when the gateway is gone', async () => {
   await agent.close();
   start(false);
   await agent.status();
-  await open(kind);
-  expect(() => agent.handlers['chat.send']!({ threadId: 'main', requestId: randomUUID(), text: 'Создай процесс', generation: chat().generation })).toThrow('недоступны');
-  expect(chat().busy).toBe(false);
+  usable.mockResolvedValue('/Applications/ChatGPT.app');
+  await say('Создай процесс');
+  expect(chat()).not.toHaveProperty('error');
+  expect(leased()).toEqual([]);
+  expect(servers.flatMap(server => server.sent).find(item => item.method === 'thread/start')!.params).toMatchObject({ approvalPolicy: 'never' });
+});
+
+const cards = () => programs.handlers['inbox.computer']!({ generation: chat().generation }) as ComputerCard[];
+async function decide(decision: 'approve' | 'look' | 'reject') {
+  await vi.waitFor(() => expect(cards()).toHaveLength(1));
+  const { id, digest } = cards()[0]!;
+  return programs.handlers['inbox.decideComputer']!({ generation: chat().generation, id, version: 1, digest, decision });
+}
+const users = () => chat().messages.filter(message => message.role === 'user');
+
+it('works in a program the person let it into, and the session is not remembered (S8-08)', async () => {
+  usable.mockResolvedValue('/Applications/ChatGPT.app');
+  script = [{ ask: 'get_app_state' }, { ask: 'click' }];
+  const working = say('Разбери почту');
+  await decide('look');
+  await working;
+  expect(leased()[0]!.outputs).toEqual(['accept', 'decline']);
+  expect(chat()).toMatchObject({ external: true, memoryEnabled: false });
+  expect(chat()).not.toHaveProperty('progress');
+});
+
+it('asks nothing of the person after the stop, and enters no program', async () => {
+  usable.mockResolvedValue('/Applications/ChatGPT.app');
+  script = [{ ask: 'get_app_state' }];
+  const working = say('Разбери почту');
+  await vi.waitFor(() => expect(cards()).toHaveLength(1));
+  await agent.handlers['chat.cancel']!('main');
+  await working;
+  expect(chat().error).toBe('interrupted');
+  expect(cards()).toEqual([]);
+  expect(leased()[0]!.outputs).not.toContain('accept');
+  expect(chat()).not.toHaveProperty('external');
+});
+
+it('never sends a message stopped while Computer Use is being checked', async () => {
+  let checked!: (bundle?: string) => void;
+  usable.mockReturnValue(new Promise(resolve => { checked = resolve; }));
+  const working = say('Разбери почту');
+  await agent.handlers['chat.cancel']!('main');
+  checked('/Applications/ChatGPT.app');
+  await working;
+  expect(chat().error).toBe('interrupted');
+  expect(leased()).toEqual([]);
+});
+
+it('goes on by itself after an approved list, once, and may then act in that program', async () => {
+  usable.mockResolvedValue('/Applications/ChatGPT.app');
+  // The agent has looked first: a list for a program it has not been in says nothing.
+  script = [{ ask: 'get_app_state' }];
+  const looked = say('Посмотри почту');
+  await vi.waitFor(() => expect(cards()).toHaveLength(1));
+  await decide('look');
+  await looked;
+  script = [{ name: 'confirm_action', arguments: { title: 'Удалить 2 письма', items: ['Счёт', 'Отчёт'], app: 'com.apple.mail' } }];
+  expect(await say('Удали лишнее')).toMatchObject({ links: [{ kind: 'decision', cardId: cards()[0]!.id }] });
+  script = [{ ask: 'press_key' }];
+  await expect(decide('approve')).resolves.toEqual({ result: 'applied' });
+  await vi.waitFor(() => expect(leased()[0]!.outputs).toHaveLength(3));
+  await vi.waitFor(() => expect(chat().busy).toBe(false));
+  expect(leased()[0]!.outputs[2]).toBe('accept');
+  expect(users().at(-1)).toMatchObject({ decision: true, text: expect.stringContaining('- Счёт') });
+  expect(leased()[0]!.sent.filter(item => item.method === 'turn/start')).toHaveLength(3);
+  expect(cards()).toEqual([]);
+  expect(db.chats.archive(agent.owner()!, chat().session!).messages.filter(message => message.decision)).toHaveLength(1);
+});
+
+it('carries a refusal with the next message, and an approval waits until its session is open', async () => {
+  const list = (title: string) => [{ name: 'confirm_action', arguments: { title, items: ['Письмо'] } }];
+  script = list('Удалить письмо');
+  await say('Удали');
+  const { id } = cards()[0]!;
+  await decide('reject');
+  const turns = () => leased().flatMap(server => server.sent).filter(item => item.method === 'turn/start');
+  expect(turns()).toHaveLength(1);
+  script = list('Отправить письмо');
+  await say('Тогда отправь');
+  expect(users().slice(-2)).toMatchObject([{ decision: true, text: 'Отклонено: «Удалить письмо».' }, { text: 'Тогда отправь' }]);
+  expect(turns()[1]!.params!.input).toMatchObject([{ text: 'Человек отклонил карточку ' + id + '. Не делай того, что в ней.\n\nТогда отправь' }]);
+  const session = chat().session!;
+  await agent.handlers['chat.new']!();
+  script = [];
+  await expect(decide('approve')).resolves.toEqual({ result: 'applied', later: true });
+  await new Promise(resolve => setTimeout(resolve, 30));
+  expect(turns()).toHaveLength(2);
+  expect(chat().messages).toEqual([]);
+  await agent.handlers['chat.open']!({ threadId: 'main', generation: chat().generation, id: session });
+  await vi.waitFor(() => expect(turns()).toHaveLength(3));
+  await vi.waitFor(() => expect(chat().busy).toBe(false));
+  expect(users().at(-1)).toMatchObject({ decision: true, text: expect.stringContaining('Разрешено: «Отправить письмо».') });
+});
+
+it('shows the answer while it is written, without a half of a secret', async () => {
+  script = [{ write: 'Нашёл письмо от Веры. Токен ghp_' }, { write: 'abcdefghijklmnopqrstuvwxyz0123456789 лежит' }];
+  await say('Что там?');
+  const shown = publish.mock.calls.filter(([channel]) => channel === 'chat.progress').map(([, value]) => value as { text?: string; generation: number });
+  expect(shown.length).toBeGreaterThan(0);
+  expect(shown[0]).toEqual({ generation: chat().generation, text: 'Нашёл письмо от Веры. Токен ' });
+  expect(JSON.stringify(shown)).not.toContain('ghp_');
+  expect(chat()).not.toHaveProperty('progress');
+  const same = (text: string) => text;
+  expect(writtenSoFar('Ключ:\n-----BEGIN PRIVATE KEY-----\nMIIE abc def', same)).toBe('Ключ:\n');
+  expect(writtenSoFar('Готово. ', same)).toBe('Готово. ');
 });

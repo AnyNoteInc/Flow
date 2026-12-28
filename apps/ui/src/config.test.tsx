@@ -1,7 +1,7 @@
 import type { ConfigReport } from '@flow/shared'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
-import { ConfigPanel, observeConfig, Report } from './config'
+import { ConfigPanel, ConfigTrouble, observeConfig, Report } from './config'
 
 const sample: ConfigReport = {
   loaded: ['AGENTS.md'],
@@ -9,26 +9,25 @@ const sample: ConfigReport = {
   errors: [{ path: 'mcp/invalid.toml', line: 4, message: 'Ожидалось <значение>' }],
 }
 
-it('keeps navigation available without a desktop bridge', () => {
+it('says nothing in the Inbox without a desktop bridge and explains itself on its own page', () => {
   vi.stubGlobal('window', {})
   try {
-    const html = renderToStaticMarkup(<ConfigPanel summary />)
+    expect(renderToStaticMarkup(<ConfigTrouble />)).toBe('')
+    const html = renderToStaticMarkup(<ConfigPanel />)
     expect(html).toContain('настольном приложении')
-    expect(html).toContain('href="#/extensions/connections"')
-    expect(renderToStaticMarkup(<ConfigPanel />)).not.toContain('Открыть папку')
+    expect(html).not.toContain('Открыть папку')
   } finally {
     vi.unstubAllGlobals()
   }
 })
 
-it('shows file details and escapes parser errors outside the summary', () => {
-  const html = renderToStaticMarkup(<Report report={sample} summary={false} />)
+it('shows file details and escapes parser errors', () => {
+  const html = renderToStaticMarkup(<Report report={sample} />)
   expect(html).toContain('AGENTS.md')
   expect(html).toContain('mcp/git.toml')
   expect(html).toContain('mcp/invalid.toml')
   expect(html).toContain('строка 4')
   expect(html).toContain('Ожидалось &lt;значение&gt;')
-  expect(renderToStaticMarkup(<Report report={sample} summary />)).not.toContain('mcp/')
 })
 
 it('prefers live updates over an out-of-date initial response', async () => {

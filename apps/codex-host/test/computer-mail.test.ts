@@ -14,8 +14,9 @@ const task = { runId: randomUUID(), threadId: randomUUID(), model: 'gpt-test', s
 const letter = { date: '2026-12-20 09:00', sender: 'Вера', subject: 'PAY-241', summary: 'До пятницы проверить расчёт.' };
 const source = { id: '1', subject: letter.subject, preview: 'Надо проверить расчёт до пятницы.' };
 const report = { items: [{ id: '1', summary: letter.summary }] };
-const server = { name: 'cua_repl', pluginId: 'unified-computer-use@openai-bundled', runtimeStatus: 'connected', tools: { js: {} } };
-const legacy = { name: 'computer-use', pluginId: 'computer-use@openai-bundled', runtimeStatus: 'connected', tools: { get_app_state: {} } };
+// S8-08: the runtime Flow starts from the signed application, not a plugin of Codex.
+const computer = '/Applications/ChatGPT.app';
+const server = { name: 'cua_repl', runtimeStatus: 'connected', tools: { js: {}, js_reset: {}, turn_ended: {} } };
 const disabled = { name: 'flow', runtimeStatus: 'failed', tools: {}, toolsError: 'Token missing' };
 const selection = { server: 'cua_repl', tool: 'js', arguments: { code: 'await cua.getApp("com.apple.mail")' } };
 const local = (ms: number) => new Date(ms - new Date(ms).getTimezoneOffset() * 60_000).toISOString().slice(0, 16).replace('T', ' ');
@@ -155,26 +156,28 @@ it.each([
 type Options = {
   exchange?: boolean; update?: 'startup' | 'bound' | 'review';
   verified?: boolean; otherAccount?: boolean; stale?: boolean; replay?: boolean;
-  plugin?: object; extraReader?: object; extraAnalyst?: object; text?: string; isError?: boolean; answer?: unknown;
+  runtime?: object; extraReader?: object; extraAnalyst?: object; text?: string; isError?: boolean; answer?: unknown;
   review?: 'deny' | 'stale' | 'thread' | 'nonce' | 'cancel' | 'missing';
 };
 let clean: () => Promise<void>;
 afterEach(async () => { await clean?.(); });
 
 // The simulated Computer Use server returns an accessibility tree with extra private
-// data. Its requests for permission must fail, even after an approved publication.
+// data. Its one question about Mail is answered here; any other request must fail, even after an approved publication.
 async function setup(options: Options = {}) {
   const root = await mkdtemp(join(await realpath(tmpdir()), 'flow-computer-mail-'));
   const home = join(root, 'state', 'codex'), cwd = join(root, 'workspace', 'chat');
   for (const dir of [home, cwd]) await mkdir(dir, { recursive: true });
   const instructions = join(home, 'AGENTS.md');
   await writeFile(instructions, 'Test');
-  const fixture = { turns: [{ input: JSON.stringify([source]), answer: JSON.stringify(options.answer ?? report), duration: 5 }] };
+  const fixture = { turns: [{ input: JSON.stringify([source]), answer: JSON.stringify(options.answer ?? report), duration: 5 },
+    { input: 'Письма', answer: '{"report":"Две задачи."}', duration: 5 }] };
   type Request = { method?: string; id: string | number; params?: Record<string, unknown> };
   const sent: (Request & { sealed: boolean })[] = [];
   let readerClosed = false;
   let updateReader: (() => void) | undefined;
-  const live = vi.fn<(sealed: boolean, memory: boolean) => Transport>(sealed => {
+  const live = vi.fn<(memory: boolean, lease?: unknown, computer?: string) => Transport>((...[, , desktop]) => {
+    const sealed = !desktop;
     if (sealed && !readerClosed && !options.exchange) throw new Error('Reader was still open');
     let firstRead = true;
     const app = replayTransport(home, 'test', fixture, undefined, { index: options.otherAccount ? 1 : 0 });
@@ -198,9 +201,10 @@ async function setup(options: Options = {}) {
         }
         if (request.method === 'mcpServerStatus/list') {
           if (options.update === 'bound') receive({ method: 'account/updated', params: {} });
-          const data = [disabled, ...sealed ? [] : [options.plugin ?? server], sealed ? options.extraAnalyst : options.extraReader].filter(Boolean);
+          const data = [disabled, ...sealed ? [] : [options.runtime ?? server], sealed ? options.extraAnalyst : options.extraReader].filter(Boolean);
           receive({ id: request.id, result: { data } });
         } else if (request.method === 'mcpServer/tool/call') {
+          if (request.params?.tool === 'turn_ended') { receive({ id: request.id, result: { content: [] } }); return; }
           receive({ id: 'approval', method: 'mcpServer/elicitation/request', params: {} });
           receive({ id: request.id, result: { isError: options.isError, content: [
             { type: 'text', text: options.text ?? tree(row() + '\n' + row({ unread: 'true', subject: 'private-unread' })) },
@@ -223,7 +227,7 @@ async function setup(options: Options = {}) {
       nonce: options.review === 'nonce' ? randomUUID() : nonce });
   }, live,
     transport: () => replayTransport(home, 'test', fixture, undefined, { index: 0 }),
-    verifyComputer: () => options.verified ?? true, workflowFixture: options.replay ? fixture : undefined });
+    workflowFixture: options.replay ? fixture : undefined });
   clean = async () => { await host.close(); await rm(root, { recursive: true, force: true }); };
   await host.handle({ id: 'status', method: 'status' });
   const account = posted.at(-1);
@@ -231,16 +235,45 @@ async function setup(options: Options = {}) {
   const run = async () => {
     const exchange = [{ date: letter.date, sender: letter.sender, subject: letter.subject, preview: source.preview }];
     await host.handle({ id: 'read', method: 'computerMail', session: options.stale ? randomUUID() : account.session,
-      task: options.exchange ? { ...task, exchange } : task });
+      ...(options.verified ?? !options.exchange ? { computer } : {}), task: options.exchange ? { ...task, exchange } : task });
     return posted.findLast(item => 'id' in item && item.id === 'read');
   };
-  return { root, sent, live, posted, run };
+  const view = async (app = 'com.apple.iCal', session = account.session) => {
+    await host.handle({ id: 'view', method: 'computerView', session, threadId: task.threadId, app, computer });
+    return posted.findLast(item => 'id' in item && item.id === 'view');
+  };
+  return { root, host, sent, live, posted, run, view };
 }
 
+it('shows the core the window of one app: no turn of a model, nothing of a picture, no session left (S8-10)', async () => {
+  const { root, sent, live, posted, view } = await setup({ text: 'Встреча в 15:00' });
+  expect(await view()).toEqual({ id: 'view', type: 'computerView', text: 'Встреча в 15:00' });
+  expect(live.mock.calls).toEqual([[false, undefined, computer]]);
+  expect(sent.filter(call => call.method === 'mcpServer/tool/call')).toMatchObject([
+    { params: { ...selection, arguments: { code: 'await cua.getApp("com.apple.iCal")' } } }, { params: { tool: 'turn_ended' } }]);
+  expect(sent.some(call => call.method === 'turn/start')).toBe(false);
+  expect(JSON.stringify(posted)).not.toContain('private-image');
+  expect(existsSync(join(root, 'workspace', 'sealed', task.threadId))).toBe(false);
+});
+
+it.each([{ otherAccount: true }, { replay: true }, { runtime: { ...server, runtimeStatus: 'failed' } }, { extraReader: server }])(
+  'does not look at an app without the runtime and the account of the chat (%#)', async options => {
+    const { sent, view } = await setup(options);
+    expect(await view()).toMatchObject({ type: 'fault' });
+    expect(sent.some(call => call.method === 'mcpServer/tool/call')).toBe(false);
+  });
+
+it('does not look at an app for an earlier session or by a name that is no app', async () => {
+  const { sent, view } = await setup();
+  expect(await view('com.apple.iCal', randomUUID())).toMatchObject({ type: 'fault' });
+  await view('com.apple.iCal"); await cua.click(1); ("').catch(() => {});
+  expect(sent.some(call => call.method === 'mcpServer/tool/call')).toBe(false);
+});
+
 it.each([true, false])('pins the reader after the initial account announcement (Exchange %s)', async exchange => {
-  const { sent, live, run, posted } = await setup({ exchange, verified: !exchange, update: 'startup' });
+  const { sent, live, run, posted } = await setup({ exchange, update: 'startup' });
   expect(await run()).toMatchObject({ type: 'computerMail', answer: { items: [letter] } });
-  expect(live.mock.calls).toEqual(exchange ? [[true, false]] : [[false, false], [true, false]]);
+  expect(live.mock.calls.map(call => call[2])).toEqual(exchange ? [undefined] : [computer, undefined]);
   expect(posted.filter(m => m.type === 'checkMail')).toMatchObject([{ rows: [source] }]);
   expect(sent.filter(m => m.method === 'turn/start')).toHaveLength(1);
 });
@@ -268,24 +301,23 @@ it('sends only an eligible localized preview through the host and core review', 
 });
 
 it.each([
-  { plugin: server, call: selection },
-  { plugin: { ...server, environmentId: 'local' }, call: selection },
-  { plugin: legacy, call: { server: 'computer-use', tool: 'get_app_state', arguments: { app: 'com.apple.mail' } } },
-])('only reads Apple Mail once and sends one sanitized preview to a separate plugin-free agent (%#)', async ({ plugin, call }) => {
-  const { root, sent, live, posted, run } = await setup({ plugin });
+  { runtime: server }, { runtime: { ...server, environmentId: 'local' } },
+])('only reads Apple Mail once and sends one sanitized preview to a separate agent without Computer Use (%#)', async ({ runtime }) => {
+  const { root, sent, live, posted, run } = await setup({ runtime });
   const result = await run();
   expect(result).toMatchObject({ type: 'computerMail', answer: { complete: false, items: [letter] } });
-  expect(live.mock.calls).toEqual([[false, false], [true, false]]);
+  expect(live.mock.calls).toEqual([[false, undefined, computer], [false, undefined, undefined]]);
   const path = join(root, 'workspace', 'sealed', task.threadId);
   for (const sealed of [false, true]) {
     const start = sent.find(request => request.method === 'thread/start' && request.sealed === sealed)!.params!;
     expect(start).toMatchObject({
-      cwd: path, sandbox: 'read-only', ephemeral: true, approvalPolicy: 'never',
-      config: { 'features.computer_use': !sealed, 'features.plugins': !sealed, 'features.memories': false, 'memories.use_memories': false,
+      cwd: path, ephemeral: true, ...(sealed ? { sandbox: 'read-only', approvalPolicy: 'never' } : { approvalsReviewer: 'user' }),
+      config: { ...(!sealed && { default_permissions: 'flow-chat' }), 'features.computer_use': false, 'features.plugins': false, 'features.memories': false, 'memories.use_memories': false,
         'memories.generate_memories': false, 'features.shell_tool': false, 'features.apps': false, 'web_search': 'disabled' },
     });
   }
-  expect(sent.filter(request => request.method === 'mcpServer/tool/call')).toMatchObject([{ sealed: false, params: call }]);
+  expect(sent.filter(request => request.method === 'mcpServer/tool/call')).toMatchObject([{ sealed: false, params: selection },
+    { sealed: false, params: { tool: 'turn_ended' } }]);
   expect(sent.filter(request => request.method === 'turn/start')).toMatchObject([
     { sealed: true, params: { input: [{ text: JSON.stringify([source]) }], outputSchema: { required: ['items'] } } },
   ]);
@@ -309,10 +341,10 @@ it.each(['deny', 'stale', 'thread', 'nonce', 'cancel', 'missing'] as const)(
 
 it.each([
   { verified: false }, { otherAccount: true }, { stale: true }, { replay: true }, { extraReader: server },
-  { plugin: { ...server, tools: {} } }, { plugin: { ...server, pluginId: 'third-party' } },
-  { plugin: { ...server, runtimeStatus: 'disabled' } }, { plugin: { ...server, environmentId: 'foreign' } },
-  { plugin: { ...server, environmentId: 'local-other' } },
-])('never opens the desktop without verified plugin, account and current session (%#)', async options => {
+  { runtime: { ...server, runtimeStatus: 'failed' } }, { runtime: { ...server, pluginId: 'third-party' } },
+  { runtime: { ...server, runtimeStatus: 'disabled' } }, { runtime: { ...server, environmentId: 'foreign' } },
+  { runtime: { ...server, environmentId: 'local-other' } }, { exchange: true, verified: true },
+])('never opens the desktop without a verified runtime, account and current session (%#)', async options => {
   const { sent, run } = await setup(options);
   expect(await run()).toMatchObject({ type: 'fault' });
   expect(sent.some(call => call.method === 'turn/start' || call.method === 'mcpServer/tool/call')).toBe(false);
@@ -364,7 +396,7 @@ it('does not allow caller text, tool grants or any script except the literal get
   expect(computerMailTask.safeParse({ ...task, prompt: 'read another mailbox' }).success).toBe(false);
   expect(hostRequest.safeParse({ method: 'computerMail', task, id: '1', session: randomUUID(), tools: true }).success).toBe(false);
   const rpc = protocol['mcpServer/tool/call'].input;
-  for (const code of ['await cua.getApp("Other")', 'await cua.getState()', selection.arguments.code + '; await mail.click({})'])
+  for (const code of ['await cua.getApp("com.apple.mail"); await cua.click(1)', 'await cua.getApp("com.apple.mail\\")")', 'await cua.getApp("")', 'await cua.getState()', selection.arguments.code + '; await mail.click({})'])
     expect(rpc.safeParse({ ...selection, threadId: 't', arguments: { code } }).success).toBe(false);
 });
 
@@ -387,4 +419,28 @@ it('drops only the letters whose summary is missing, repeated or unsafe', () => 
   const surplus = [...full.map((_, i) => ({ id: String(i + 1), summary: letter.summary })), good];
   expect(mailSummary(full, 'gpt-test').result(task.threadId, answer(surplus)).items).toHaveLength(49);
   for (const rows of [[], bad]) expect(() => result(task.threadId, answer(rows))).toThrow();
+});
+
+// S8-11: the agents of a process with the block «Письма».
+const closed = { closed: true as const, role: 'analyst' as const, model: 'gpt-test', prompt: 'Собери задачи.', input: 'Письма', scope: { code: false as const, reason: 'none' as const } };
+async function agent(context: Awaited<ReturnType<typeof setup>>, change: object = {}) {
+  await context.host.handle({ id: 'agent', method: 'graphAgent', task: { ...closed, threadId: randomUUID(), ...change } });
+  return context.posted.findLast(item => 'id' in item && item.id === 'agent');
+}
+it('runs an agent that is given letters in a sealed thread that leaves no trace', async () => {
+  const context = await setup({ exchange: true });
+  expect(await agent(context)).toMatchObject({ type: 'graphAgent', answer: { report: 'Две задачи.' } });
+  expect(context.live.mock.calls).toEqual([[false, undefined]]);
+  expect(context.sent.find(call => call.method === 'thread/start')!.params).toMatchObject({ ephemeral: true, sandbox: 'read-only', cwd: expect.stringContaining('/workspace/sealed/'),
+    config: { 'features.memories': false, 'features.apps': false, 'features.shell_tool': false, web_search: 'disabled' } });
+});
+it.each([{ extraAnalyst: server }, { otherAccount: true }, { update: 'bound' as const }])('does not start it with a tool or another account (%#)', async options => {
+  const context = await setup({ exchange: true, ...options });
+  expect(await agent(context)).toMatchObject({ type: 'fault' });
+  expect(context.sent.some(call => call.method === 'turn/start')).toBe(false);
+});
+it.each([{ memory: true }, { scope: undefined }, { context: [] }])('refuses to open a closed agent (%#)', async change => {
+  const context = await setup({ exchange: true });
+  expect(await agent(context, change)).toMatchObject({ type: 'fault' });
+  expect(context.live).not.toHaveBeenCalled();
 });

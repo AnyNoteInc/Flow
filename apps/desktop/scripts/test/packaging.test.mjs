@@ -6,14 +6,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { parse } from 'yaml';
-import { installerConfig, updateBase } from '../installer.mjs';
+import { buildNumber, componentsBase, installerConfig } from '../installer.mjs';
 import { stageDigest } from '../stage-digest.mjs';
 import { checksums, checkMacRuntime, verifyMacImages, verifyMacSignature } from '../verify-release.mjs';
 
 test('a release has the locked Electron settings and no automatic signing or publication in local builds', async () => {
   const stage = await mkdtemp(join(tmpdir(), 'flow-builder-'));
   try {
-    const config = await installerConfig(stage, { qa: false, signed: false, updates: '', mac: true });
+    const config = await installerConfig(stage, { qa: false, signed: false, mac: true });
     assert.equal(config.electronFuses.runAsNode, false);
     assert.equal(config.electronFuses.enableNodeCliInspectArguments, false);
     assert.equal(config.electronFuses.enableEmbeddedAsarIntegrityValidation, true);
@@ -28,28 +28,25 @@ test('a release has the locked Electron settings and no automatic signing or pub
       assert.match(plist, /<key>com\.apple\.security\.cs\.allow-jit<\/key>\s*<true\/>/);
       assert.doesNotMatch(plist, /disable-library-validation|allow-unsigned-executable-memory/);
     }
-    assert.deepEqual(config.mac.target, ['dmg', 'zip']);
+    assert.deepEqual(config.mac.target, ['dmg']);
+    assert.equal(config.dmg.writeUpdateInfo, false);
     assert.equal(config.win.target, 'nsis');
     assert.equal(config.linux.target, 'AppImage');
     assert.equal(await config.beforeBuild(), false);
-    // The pilot has no update server: a signed build without one simply never asks for updates.
-    for (const updates of ['', 'https://update.example.org/flow/']) {
-      await assert.rejects(installerConfig(stage, { qa: false, signed: true, mac: true, updates }), /CSC_LINK/);
-    }
+    await assert.rejects(installerConfig(stage, { qa: false, signed: true, mac: true }), /CSC_LINK/);
     assert.equal(config.mac.signIgnore, undefined);
-    const { mac: { signIgnore: [ignored] } } = await installerConfig(stage, { qa: false, signed: false, updates: '', mac: true,
+    const { mac: { signIgnore: [ignored] } } = await installerConfig(stage, { qa: false, signed: false, mac: true,
       n8n: ['node', 'node_modules/a+b/x.node'] });
     const inside = '/x/Поток.app/Contents/Resources/n8n/';
     for (const [file, skip] of [['node', false], ['node_modules/a+b/x.node', false], ['node_modules/a+b/x.node.png', true],
       ['node_modules/aab/x.node', true], ['node_modules/c/node', true]]) assert.equal(!!(inside + file).match(ignored), skip, file);
     assert.ok(!'/x/Поток.app/Contents/Resources/native/keyring.node'.match(ignored));
-    const pilot = await installerConfig(stage, { qa: false, signed: false, updates: '', mac: true, pilot: true });
+    const pilot = await installerConfig(stage, { qa: false, signed: false, mac: true, pilot: true });
     assert.deepEqual([pilot.mac.target, pilot.mac.identity, pilot.mac.hardenedRuntime], [['dmg'], '-', true]);
     assert.match(pilot.artifactName, /-pilot-/);
-    assert.equal(pilot.dmg.writeUpdateInfo, false);
     assert.match(await readFile(pilot.mac.entitlements, 'utf8'), /disable-library-validation/);
-    for (const wrong of [{ signed: true }, { updates: 'https://update.example.org/' }, { qa: true }, { mac: false }]) {
-      await assert.rejects(installerConfig(stage, { qa: false, signed: false, updates: '', mac: true, pilot: true, ...wrong }), /pilot/);
+    for (const wrong of [{ signed: true }, { qa: true }, { mac: false }]) {
+      await assert.rejects(installerConfig(stage, { qa: false, signed: false, mac: true, pilot: true, ...wrong }), /pilot/);
     }
     const qa = await installerConfig(stage, { qa: true, signed: false, mac: true });
     assert.notEqual(qa.appId, config.appId);
@@ -59,32 +56,28 @@ test('a release has the locked Electron settings and no automatic signing or pub
   } finally { await rm(stage, { recursive: true, force: true }); }
 });
 
-test('rejects credentials, fragments, query strings and insecure update origins', () => {
-  assert.equal(updateBase(), '');
-  assert.equal(updateBase('https://internal.example.org/flow'), 'https://internal.example.org/flow/');
+test('rejects credentials, fragments, query strings and insecure origins of components, and odd build numbers', () => {
+  assert.equal(componentsBase(), '');
+  assert.equal(componentsBase('https://internal.example.org/flow'), 'https://internal.example.org/flow/');
   for (const input of ['https://user@host', 'https://host?token=secret', 'https://host/#foo', 'file:///tmp', 'http://host/']) {
-    assert.throws(() => updateBase(input));
+    assert.throws(() => componentsBase(input));
   }
+  assert.deepEqual([buildNumber(), buildNumber('4')], ['', '4']);
+  for (const input of ['0', '04', '-1', '1.5', 'v4', '4\n']) assert.throws(() => buildNumber(input));
 });
 
-test('verifies the manifest against installer bytes and fails closed on mismatches', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'flow-manifest-'));
+test('writes the checksums of the installers the application looks for on GitHub', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'flow-checksums-'));
   const suffix = { darwin: 'mac', win32: 'win', linux: 'linux' }[process.platform];
-  const extensions = { mac: ['dmg', 'zip'], win: ['exe'], linux: ['AppImage'] }[suffix];
-  const name = { mac: 'latest-mac.yml', win: 'latest.yml', linux: 'latest-linux.yml' }[suffix];
-  const archives = extensions.map(extension => 'Flow-0.1.0-' + suffix + (suffix === 'linux' ? '-x86_64.' : '-x64.') + extension);
-  const manifest = join(dir, name);
-  const hash = createHash('sha512').update('test').digest('base64');
-  const outputs = archives.map(file => join(dir, file));
+  const extension = { mac: 'dmg', win: 'exe', linux: 'AppImage' }[suffix];
+  const name = 'Flow-0.1.0-' + suffix + (suffix === 'linux' ? '-x86_64.' : '-x64.') + extension;
   try {
-    await Promise.all(outputs.map(file => writeFile(file, 'test')));
-    await writeFile(manifest, JSON.stringify({ files: archives.map(url => ({ url, sha512: hash })) }));
-    await checksums(dir, outputs, ['x64'], true);
-    const summary = await readFile(join(dir, 'SHA256SUMS-' + suffix + '.txt'), 'utf8');
-    assert.ok(summary.includes(name));
-    await writeFile(outputs[0], 'modified');
-    await assert.rejects(checksums(dir, outputs, ['x64'], true));
-    await assert.rejects(checksums(dir, outputs, ['arm64'], false));
+    await writeFile(join(dir, name), 'test');
+    await checksums(dir, [join(dir, name), join(dir, 'builder-debug.yml')], ['x64']);
+    assert.equal(await readFile(join(dir, 'SHA256SUMS-' + suffix + '.txt'), 'utf8'),
+      createHash('sha256').update('test').digest('hex') + '  ' + name + '\n');
+    await assert.rejects(checksums(dir, [join(dir, name)], ['arm64']));
+    if (suffix === 'mac') await assert.rejects(checksums(dir, [join(dir, name)], ['x64'], true), /installer name/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -113,7 +106,7 @@ test('signed macOS builds require signed disk images, Hardened Runtime and only 
   }));
   for (const key of env) process.env[key] = 'SIMULATED0';
   const config = await installerConfig('/tmp/fixture', {
-    signed: true, mac: true, qa: false, updates: 'https://example.invalid/',
+    signed: true, mac: true, qa: false,
   });
   assert.equal(config.mac.hardenedRuntime, true);
   assert.equal(config.dmg.sign, true);

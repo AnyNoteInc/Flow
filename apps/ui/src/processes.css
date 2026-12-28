@@ -1,19 +1,12 @@
-.process-overview, .process-workspace {
-  display: grid;
-  grid-template-columns: minmax(0, 1.6fr) minmax(310px, 1fr);
-  gap: 20px;
-}
-.process-workspace { grid-template-columns: minmax(275px, 1fr) minmax(0, 2.3fr); align-items: start; }
-.process-start, .run-detail header, .run-detail header > div, .run-list button > span:last-child {
+.process-workspace { display: grid; grid-template-columns: minmax(275px, 1fr) minmax(0, 2.3fr); align-items: start; gap: 20px; }
+.run-detail header, .run-detail header > div, .run-list button > span:last-child {
   display: flex;
   align-items: center;
   gap: 12px;
   justify-content: space-between;
   flex-wrap: wrap;
 }
-.process-start { gap: 16px; }
-.process-start > div { flex: 1 1 260px; }
-.process-start p, .run-list p, .run-detail p {
+.run-list p, .run-detail p {
   font: var(--body-medium);
   color: var(--secondary);
   margin-top: 8px;
@@ -48,6 +41,7 @@
   font: var(--body-medium);
 }
 .run-steps p { margin-top: 4px; }
+.run-steps .step-output { white-space: pre-wrap; overflow-wrap: anywhere; }
 .run-steps svg { color: var(--primary); }
 .run-steps li[data-step=completed] svg { color: var(--success); }
 .flow-chip[data-run=completed] { color: var(--success); background: var(--success-container); }
@@ -57,7 +51,7 @@
 }
 .flow-chip[data-run=waiting] { color: var(--warning); background: var(--warning-container); }
 @media (max-width: 1120px) {
-  .process-overview, .process-workspace { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .process-workspace { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .run-list { max-height: 260px; }
 }
 

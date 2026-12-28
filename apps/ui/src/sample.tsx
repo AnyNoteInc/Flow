@@ -37,7 +37,7 @@ export function Sample({ full = false }: { full?: boolean }) {
   if (!status || status.state === 'unavailable' || !template) return null
   const runnable = status.state === 'ready' && ['active', 'lastValid'].includes(template.state)
   const display = computer?.simulated && computer.reason === 'ready'
-  const other = computer?.simulated && computer.platformSupported && computer.canInstall
+  const other = computer?.simulated && computer.reason === 'app'
   async function inject(screen = false) {
     if (!window.flow || !runnable || starting) return
     setStarting(true)
@@ -46,8 +46,8 @@ export function Sample({ full = false }: { full?: boolean }) {
     try {
       if (screen) {
         let current = await window.flow.computerUse.status()
-        if (!current.simulated || !current.platformSupported) throw new Error('Unavailable')
-        if (current.canInstall) current = await window.flow.computerUse.install()
+        if (!current.simulated) throw new Error('Unavailable')
+        if (current.reason === 'app') current = await window.flow.computerUse.check()
         if (!current.simulated || current.reason !== 'ready') throw new Error('Unavailable')
       }
       const result = await window.flow.rules.sample()

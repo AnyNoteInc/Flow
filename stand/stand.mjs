@@ -92,7 +92,7 @@ function trustInProfile(cert, name = 'team-ca.pem') {
   return target;
 }
 function certificate(names = []) {
-  const pem = output('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',
+  const pem = output('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-pkeyopt', 'ec_param_enc:named_curve', '-nodes',
     '-keyout', '/dev/stdout', '-out', '/dev/stdout', '-subj', '/CN=127.0.0.1',
     '-addext', 'subjectAltName=' + ['IP:127.0.0.1', ...names.map(name => 'DNS:' + name)].join(','),
     // Not an authority: the desktop trusts this file, so it must not be able to sign other servers.
@@ -932,7 +932,7 @@ async function up() {
   checkSecrets();
   reportEgress(counting);
   say(`Готово. relay: https://127.0.0.1:${ports.relay}, ядро команды: https://127.0.0.1:${ports.team}. ` +
-    'n8n доступен только внутри стенда. Код для устройства: pnpm stand enroll <имя>, адрес в настройках «Режим развёртывания»: ' +
+    'n8n доступен только внутри стенда. Код для устройства: pnpm stand enroll <имя>, адрес для window.flow.team.enroll: ' +
     `https://127.0.0.1:${ports.team}. Кэш Turborepo: https://127.0.0.1:${ports.cache}, сборка с ним: pnpm stand turbo run build. Остановка: pnpm stand down`);
 }
 

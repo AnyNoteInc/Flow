@@ -69,23 +69,27 @@ test('Material surfaces use local assets, keep keyboard access and fit desktop b
       schemes.push(theme.primary);
     }
     assert.notEqual(schemes[0], schemes[1]);
-    await openTab(page, 'Расширения', 'Подключения');
-    const notice = page.locator('.connection-notice');
+    await openTab(page, 'Расширения', 'Codex');
+    const notice = page.locator('.computer-card');
     await notice.waitFor();
     assert.ok((await notice.boundingBox()).y > (await page.getByRole('heading', { name: 'Расширения', level: 1 }).boundingBox()).y);
     await nav.getByRole('link', { name: 'Память', exact: true }).click();
+    await page.getByText(/Память пока пуста/).waitFor();
+    await nav.getByRole('link', { name: 'Настройки', exact: true }).click();
+    await page.getByRole('button', { name: 'Память', exact: true }).click();
     const memory = page.getByRole('button', { name: 'Открыть папку' });
     await memory.waitFor();
     assert.deepEqual(await memory.evaluate(element => {
       const style = getComputedStyle(element);
       return [style.gap, style.paddingRight];
     }), ['8px', '20px']);
+    await page.getByRole('button', { name: 'Общие', exact: true }).click();
     const destinations = {
-      'Настройки': '.preferences-groups', 'Обзор': '.chat-shell', 'Входящие': '.inbox',
-      'Процессы': '.engine-panel', 'Процессы/Прогоны': '.queue-stats', 'Процессы/Расписание': '.schedule-page',
-      'Расширения/Подключения': '.connection-grid', 'Расширения/MCP-серверы': '.settings-policies',
-      'Наблюдения': '.watch-toolbar', 'Активность': '.activity-days', 'Репозитории': '.preferences-form [role=switch]',
-      'Расширения': '.preference-roles', 'Память': '.preferences-form', 'Журналы': '.log-book',
+      'Настройки': '.preferences-groups', 'Чат': '.chat-shell', 'Входящие': '.inbox',
+      'Процессы': '.engine-panel', 'Процессы/Прогоны': '.queue-board', 'Процессы/Расписание': '.schedule-page',
+      'Расширения/Codex': '.connection-grid', 'Расширения/MCP-серверы': '.mcp-servers', 'Расширения/Скиллы': '.extension-layout',
+      'Наблюдения': '.observe-form', 'Активность': '.activity-days', 'Репозитории': '.flow-empty',
+      'Расширения': '.extension-layout', 'Память': '.memory-bar', 'Журналы': '.log-book',
     };
     for (const [width, height, theme] of [[1440, 960, 'Светлая'], [860, 600, 'Тёмная']]) {
       await page.setViewportSize({ width, height });
@@ -109,8 +113,7 @@ test('Material surfaces use local assets, keep keyboard access and fit desktop b
           await page.getByRole('button', { name: theme, exact: true }).click();
           await page.locator('html[data-theme=' + (theme === 'Светлая' ? 'light' : 'dark') + ']').waitFor();
         }
-        if (label === 'Репозитории') await page.getByRole('link', { name: 'Задать вопрос в чате' }).waitFor();
-        if (place === 'Расширения') await page.getByRole('link', { name: 'Выбрать роль в схеме процесса' }).waitFor();
+        if (place === 'Расширения') await page.getByRole('combobox', { name: 'Инструкция роли' }).waitFor();
         assert.equal(await link.getAttribute('aria-current'), 'page');
         assert.ok(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth + 1), place + ' at ' + width);
       }

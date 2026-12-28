@@ -1,106 +1,79 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
-import { serverImports, type ServerImports } from '@flow/shared'
-import { Context7Actions, ImportedServers, observeImports } from './mcp-servers'
+import { serverCard, serverDirectory, serverReason, type FlowApi, type ServerCard, type ServerDirectory, type ToolMatrix } from '@flow/shared'
+import { ServerFacts, ServerNotice, observeServers, reasons, untried } from './mcp-servers'
+import { ServerTools, rightsOf } from './server-tools'
 
-const standard = {
-  name: 'local', path: 'mcp/local.toml', transport: 'stdio', target: 'example',
-  enabled: true, kind: 'standard', secretRequired: false,
-} as const
-const remote = {
-  name: 'tracker', path: 'mcp/tracker.toml', transport: 'https', target: 'https://tracker.invalid',
-  enabled: true, kind: 'litellm', secretRequired: true,
-} as const
-const sample = serverImports.parse({
-  items: [standard, remote,
-    { ...standard, name: 'desktop', path: 'mcp/desktop.toml', kind: 'desktop' },
-    { ...remote, name: 'paused', path: 'mcp/paused.toml', enabled: false }],
-  errors: [{ path: 'mcp/broken.toml', line: 3, message: 'Ожидалось <значение>', retained: false }],
+const card = (value: Partial<ServerCard> = {}) => serverCard.parse({
+  path: 'mcp/docs.toml', revision: 3, digest: 'c'.repeat(64), name: 'docs', title: 'Документы', origin: { kind: 'user' }, transport: 'stdio',
+  target: 'npx -y docs-mcp', folder: '/work', variables: ['DOCS_KEY'], keys: [{ label: 'DOCS_KEY', saved: true }], signedIn: false, status: 'on', agreed: true,
+  removed: ['old_search'], roles: ['chat'], projects: [], workflows: [], tools: [
+    { name: 'search', wire: 'search', title: 'Поиск', description: 'Поиск по документам', access: 'read' },
+    { name: 'add_note', wire: 'addNote', description: '', access: 'write' },
+    { name: 'sync', wire: 'sync', description: '', access: 'unknown', unusable: true }], ...value })
+const html = (value: Partial<ServerCard>, refusal?: Parameters<typeof ServerNotice>[0]['refusal']) => renderToStaticMarkup(<ServerNotice card={card(value)} refusal={refusal} />)
+
+it('shows the whole command, the names of the variables and who may use the server', () => {
+  const facts = renderToStaticMarkup(<ServerFacts card={card()} />)
+  for (const text of ['npx -y docs-mcp', '/work', 'DOCS_KEY', 'mcp/docs.toml', '>Чат<', 'old_search']) expect(facts).toContain(text)
+  expect(renderToStaticMarkup(<ServerFacts card={card({ transport: 'http', target: 'https://docs.example.test/mcp', folder: undefined, variables: [], tools: [], removed: [] })} />))
+    .not.toMatch(/Команда|Папка|Переменные|Проекты|Больше не/)
 })
 
-const oauth = {
-  path: 'mcp/context7.toml', oauth: 'context7', revision: 3, digest: 'c'.repeat(64), status: 'unknown',
-} as const
-
-it('offers a browser sign-in only on the live Context7 OAuth card and never requests a key', () => {
-  const props = { live: true, card: oauth, busy: false, onAction: vi.fn() }
-  const html = renderToStaticMarkup(<Context7Actions {...props} />)
-  expect(html).toContain('Войти в Context7')
-  expect(html).toContain('Выйти из Context7')
-  expect(html).toContain('в браузере')
-  expect(html).not.toMatch(/<input|<a |<textarea|>Выйти</)
-  expect(renderToStaticMarkup(<Context7Actions {...props} live={false} />)).toBe('')
-  expect(renderToStaticMarkup(<Context7Actions {...props} card={{ ...oauth, path: 'mcp/other.toml' }} />)).toBe('')
-  expect(renderToStaticMarkup(<Context7Actions {...props} card={{ ...oauth, oauth: undefined }} />)).toBe('')
+it('groups the tools by what they do, gives each one right and never offers to allow a change without a question', () => {
+  const entry = (tool: string, role: 'chat' | 'analyst' | 'assistant', selected: 'allow' | 'ask' | 'deny', domainPolicy: 'allow' | 'deny' = 'allow') => ({ path: 'mcp/docs.toml', revision: 3, digest: 'c'.repeat(64),
+    name: 'ext_docs__' + tool, tool, role, selected, effective: selected, requiresReview: tool === 'add_note', domain: 'stdio/docs', domainPolicy })
+  const matrix: ToolMatrix = { epoch: 1, entries: [entry('search', 'chat', 'allow'), entry('search', 'analyst', 'deny'), entry('add_note', 'chat', 'ask'), entry('add_note', 'analyst', 'ask'), entry('add_note', 'assistant', 'deny')] }
+  // The roles differ after an earlier version; the helper of a process never has servers and does not count.
+  expect([...rightsOf(matrix, 'mcp/docs.toml')]).toEqual([['search', undefined], ['add_note', 'ask']])
+  const show = (value?: ToolMatrix) => renderToStaticMarkup(<ServerTools card={card()} matrix={value} busy={false} edit={() => {}} />)
+  const shown = show(matrix)
+  for (const text of ['aria-label="Только читают"', 'aria-label="Меняют данные"', 'aria-label="Не сообщают, что делают"', '>Поиск<', '>addNote<', 'По-разному', '>Спросить<', 'Недоступен агенту']) expect(shown).toContain(text)
+  expect(shown).not.toContain('Снять')
+  expect(show({ epoch: 1, entries: [entry('search', 'chat', 'allow', 'deny')] })).toMatch(/запретили все инструменты.*Снять/)
+  // A server that is off only lists them.
+  expect(show()).not.toMatch(/combobox|По-разному/)
 })
 
-it('disables both actions while waiting and shows feedback only for the matching server revision', () => {
-  const props = { live: true, card: oauth, busy: true, onAction: vi.fn(), notice: {
-    digest: oauth.digest, revision: oauth.revision, message: 'Ждём входа',
-  } }
-  const html = renderToStaticMarkup(<Context7Actions {...props} />)
-  expect(html.match(/<button[^>]*disabled/g)).toHaveLength(2)
-  expect(html).toContain('role="status">Ждём входа')
-  expect(renderToStaticMarkup(<Context7Actions {...props} card={{ ...oauth, revision: 4 }} />)).not.toContain('Ждём входа')
-  expect(renderToStaticMarkup(<Context7Actions {...props} card={{ ...oauth, digest: 'a'.repeat(64) }} />)).not.toContain('Ждём входа')
-  const offline = renderToStaticMarkup(<Context7Actions {...props} busy={false} card={{ ...oauth, revision: 4, status: 'offline' }}
-    notice={{ error: 'Не удалось войти' }} />)
-  expect(offline.match(/<button[^>]*disabled/g)).toHaveLength(2)
-  expect(offline).toContain('role="alert">Не удалось войти')
+it('offers to switch on together only what the person has never agreed to', () => {
+  const items = [card({ agreed: false, status: 'new' }), card({ agreed: false, status: 'off' }), card({ status: 'off' }), card({ agreed: false, status: 'off', reason: 'desktop' }), card({ agreed: false, status: 'changed' })]
+  expect(untried(items)).toEqual(items.slice(0, 2))
 })
 
-it('shows imported settings without offering to connect, start or approve a server', () => {
-  const html = renderToStaticMarkup(<ImportedServers {...sample} />)
-  expect(html).toContain('Всего 4 · Включено в файлах 3 · Нужен секрет для 1')
-  expect(html).toContain('Настройки загружены')
-  expect(html).toContain('Только в приложении Codex')
-  expect(html).toContain('>Нужен секрет<')
-  expect(html).toContain('>Выключен<')
-  expect(html).toContain('>example<')
-  expect(html).toContain('>https://tracker.invalid<')
-  expect(html).toContain('строка 3. Ожидалось &lt;значение&gt;')
-  expect(html).not.toMatch(/<button|<a /)
-  expect(renderToStaticMarkup(<ImportedServers items={[]} errors={[]} />)).toContain('Нет импортированных серверов')
+it('has words for every reason and says what a changed server waits for', () => {
+  for (const reason of serverReason.options) {
+    expect(reasons[reason], reason).toMatch(/[.]$/)
+    expect(html({ status: 'failed', reason })).toContain(reasons[reason])
+  }
+  expect(html({})).toBe('')
+  expect(html({ status: 'new', keys: [{ label: 'DOCS_KEY', saved: false }] })).toContain(reasons.key)
+  expect(html({ status: 'changed' })).toContain('Включите сервер снова')
+  expect(html({ status: 'key', reason: 'key' })).toContain('role="status"')
+  const failed = html({ status: 'failed', reason: 'exited', detail: 'No <config> found' })
+  expect(failed).toContain('role="alert"')
+  expect(failed).toContain('No &lt;config&gt; found')
+  // What the person has just done is said first.
+  expect(html({ status: 'failed', reason: 'exited' }, { reason: 'declined' })).toContain(reasons.declined)
 })
 
-it('replaces an outdated list on read failure and never passes through raw error details', async () => {
-  const publish = vi.fn()
-  let notify!: () => void
-  const imports = vi.fn().mockResolvedValueOnce(sample).mockRejectedValue(new Error('Internal details'))
-  const close = observeImports({
-    on(_, receive) { notify = receive; return vi.fn() },
-    mcp: { imports },
-  }, 8, publish)
-  await Promise.resolve()
+it('reads the list again on changes, drops late answers and never shows raw errors', async () => {
+  const publish = vi.fn(), stop = vi.fn()
+  let notify!: () => void, first!: (value: ServerDirectory) => void
+  const directory = serverDirectory.parse({ items: [card()], errors: [] })
+  const list = vi.fn().mockReturnValueOnce(new Promise<ServerDirectory>(resolve => { first = resolve }))
+    .mockResolvedValueOnce(directory).mockRejectedValue(new Error('Internal details'))
+  const close = observeServers({ on: ((event: string, receive: () => void) => { expect(event).toBe('mcp.changed'); notify = receive; return stop }) as unknown as FlowApi['on'], mcp: { list } }, 8, publish)
+  const settle = async () => { for (let i = 0; i < 4; i++) await Promise.resolve() }
   notify()
-  await Promise.resolve()
-  close()
-  expect(publish.mock.calls).toEqual([[sample], ['error']])
-})
-
-it('refreshes for the same owner and ignores responses superseded by edits and account changes', async () => {
-  const publish = vi.fn()
-  const stop = vi.fn()
-  let notify!: () => void
-  let resolveInitial!: (result: ServerImports) => void
-  const initial = new Promise<ServerImports>(resolve => { resolveInitial = resolve })
-  const imports = vi.fn().mockReturnValueOnce(initial).mockResolvedValue(sample)
-  const close = observeImports({
-    on(event, receive) {
-      expect(event).toBe('mcp.changed')
-      notify = receive
-      return stop
-    },
-    mcp: { imports },
-  }, 8, publish)
+  first({ items: [], errors: [] })
+  await settle()
   notify()
-  await Promise.resolve()
-  resolveInitial({ items: [], errors: [] })
-  await Promise.resolve()
+  await settle()
+  expect(publish.mock.calls).toEqual([[directory], ['error']])
   notify()
   close()
-  await Promise.resolve()
-  expect(imports.mock.calls).toEqual([[{ generation: 8 }], [{ generation: 8 }], [{ generation: 8 }]])
-  expect(publish).toHaveBeenCalledExactlyOnceWith(sample)
+  await settle()
+  expect(publish).toHaveBeenCalledTimes(2)
   expect(stop).toHaveBeenCalledOnce()
+  expect(list.mock.calls.every(([session]) => session.generation === 8)).toBe(true)
 })

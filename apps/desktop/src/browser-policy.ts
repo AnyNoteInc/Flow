@@ -45,30 +45,19 @@ export function readAddress(input: string): Address {
 }
 
 /**
- * Who asks for a request. Origins on this computer and hosts that get the person's Kerberos ticket are guarded:
+ * Who asks for a request. Origins on this computer are guarded:
  * only a request from the same origin, or a navigation of the person's own in a tab where they typed the address,
  * reaches them, and a redirect may not lead there from anywhere else.
  */
 export type Asker = {
   /** Origins on this computer the person typed in the tab that asks. */
   opened: ReadonlySet<string>;
-  /** Hosts the system sends the person's Kerberos ticket to without asking. */
-  tickets: ReadonlySet<string>;
   /** The origin of the page or frame behind the request; absent for a navigation of the person's own. */
   initiator?: string;
   /** The address the request started from, when it was redirected. */
   first?: string;
 };
 
-/** Chromium matches its Kerberos allowlist by the end of the name: an entry covers every host that ends with it. */
-export function ticketed(name: string, tickets: ReadonlySet<string>) {
-  for (const entry of tickets) if (entry && name.endsWith(entry)) return true;
-  return false;
-}
-
-function host(address: string | undefined) {
-  return address === undefined ? undefined : parse(address)?.hostname;
-}
 function start(url: URL, asker: Asker) {
   return asker.first === undefined ? url : parse(asker.first);
 }
@@ -85,15 +74,10 @@ export function requestAllowed(address: string, asker: Asker) {
       if (!loopback(url.hostname)) return false;
     // falls through
     case 'https:': case 'wss:': {
-      if (loopback(url.hostname)) {
-        const target = origin(url);
-        return asker.opened.has(target) && !!first && origin(first) === target &&
-          (asker.initiator === undefined || asker.initiator === target);
-      }
-      const name = url.hostname.replace(/\.$/, '');
-      if (!ticketed(name, asker.tickets)) return true;
-      return !!first && first.hostname.replace(/\.$/, '') === name &&
-        (asker.initiator === undefined || host(asker.initiator)?.replace(/\.$/, '') === name);
+      if (!loopback(url.hostname)) return true;
+      const target = origin(url);
+      return asker.opened.has(target) && !!first && origin(first) === target &&
+        (asker.initiator === undefined || asker.initiator === target);
     }
     default: return false;
   }
@@ -107,6 +91,18 @@ export function navigationAllowed(address: string, asker: Asker) {
 /** May a frame inside a page go there? Frames made up by the page itself are its own business. */
 export function frameAllowed(address: string, asker: Asker) {
   return address === 'about:srcdoc' || /^(?:data|blob):/i.test(address) || navigationAllowed(address, asker);
+}
+
+/**
+ * S8-10: a page an observation reads may ask for things and send nothing: with the person's sign-in a request of its
+ * scripts would be the person's own deed, repeated at every check.
+ */
+export function onlyLooks({ method, resourceType }: { method: string; resourceType: string }) {
+  return ['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase()) && !['webSocket', 'ping', 'cspReport'].includes(resourceType);
+}
+/** The headers of a request or an answer without anybody's sign-in. */
+export function withoutSignIn<T>(headers: Record<string, T>): Record<string, T> {
+  return Object.fromEntries(Object.entries(headers).filter(([name]) => !/^(?:cookie|authorization|set-cookie)$/i.test(name)));
 }
 
 /** The origin on this computer an address points to, if it does. */

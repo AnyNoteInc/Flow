@@ -38,7 +38,8 @@ export function cleanupFindings(rows: IndexedMemory[], now: number) {
       continue;
     }
     group.notes.set(text, item);
-    const pair = variants(text);
+    // A matter and the letters of a week are a record of what happened: «Проект: начали», then «Проект: готово» (S8-09).
+    const pair = scope.kind === 'topic' || entry.by === 'mail-reviewer' ? undefined : variants(text);
     if (pair) {
       const opposite = group.variants.get(pair[0]);
       if (opposite && opposite.value !== pair[1]) {

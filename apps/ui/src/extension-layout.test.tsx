@@ -1,0 +1,113 @@
+import { renderToStaticMarkup } from 'react-dom/server'
+import { expect, it, vi } from 'vitest'
+import { extensionUsage, type AccessSettings, type ExtensionUsage, type FlowApi, type SettingsValues } from '@flow/shared'
+import { DetailBlock, ExtensionLayout, UsageList, chosenId, observeUsage, pickItem, withChosen } from './extension-layout'
+import { AgentsTab, RoleRights } from './agents-tab'
+import { skillRights } from './skills-tab'
+
+const usage: ExtensionUsage = extensionUsage.parse({
+  roles: [{ role: 'reviewer', users: [
+    { kind: 'workflow', id: 'triage', name: 'Разбор ошибок', state: 'published' },
+    { kind: 'workflow', id: 'draft-flow', name: 'Черновик разбора', state: 'draft' },
+    { kind: 'repository', id: 'billing-api' },
+  ] }],
+  skills: [{ name: 'checklist', users: [{ kind: 'profile', name: 'reviewer' }] }],
+  servers: [{ name: 'docs', users: [{ kind: 'chat', route: 'personal' }, { kind: 'chat', route: 'mcp' }] }],
+})
+
+it('keeps the chosen item in the hash next to the other parameters', () => {
+  expect(chosenId('#/extensions/mcp')).toBeUndefined()
+  expect(chosenId('#/extensions/mcp?id=docs')).toBe('docs')
+  expect(withChosen('#/extensions?group=agents', 'profile/reviewer')).toBe('#/extensions?group=agents&id=profile%2Freviewer')
+  expect(chosenId(withChosen('#/extensions?id=old', 'skill/checklist'))).toBe('skill/checklist')
+  expect(withChosen('', 'docs')).toBe('#/?id=docs')
+  const items = [{ id: 'a' }, { id: 'b' }]
+  expect(pickItem(items, 'b')).toBe(items[1])
+  // A link to an item that is gone opens the first one rather than an empty pane.
+  expect(pickItem(items, 'gone')).toBe(items[0])
+  expect(pickItem([], 'a')).toBeUndefined()
+})
+
+it('lays out a keyboard list and the details region with the chosen item selected', () => {
+  const html = renderToStaticMarkup(<ExtensionLayout label="Серверы" selected="docs" choose={vi.fn()} items={[
+    { id: 'docs', name: 'docs', state: 'Подтверждён', detail: 'Ваш файл', users: usage.roles[0]!.users },
+    { id: 'tracker', name: 'tracker', users: [] },
+  ]}><DetailBlock title="Права"><p>Только чтение</p></DetailBlock></ExtensionLayout>)
+  expect(html).toContain('<nav class="flow-list" aria-label="Серверы">')
+  expect(html).toContain('role="listbox" aria-label="Серверы"')
+  expect(html.match(/role="option"/g)).toHaveLength(2)
+  expect(html).toMatch(/role="option" aria-selected="true" data-item="docs" tabindex="0"/)
+  expect(html).toMatch(/role="option" aria-selected="false" data-item="tracker" tabindex="-1"/)
+  expect(html).toContain('Ваш файл · 2 процесса')
+  expect(html).toContain('Без процессов')
+  expect(html).toContain('<section class="flow-detail" aria-label="Сведения">')
+  expect(html).toContain('<section class="extension-block" aria-label="Права"><h4>Права</h4>')
+})
+
+it('links every user to its place and shows no addresses', () => {
+  const all = [...usage.roles[0]!.users, ...usage.skills[0]!.users, ...usage.servers[0]!.users]
+  const html = renderToStaticMarkup(<UsageList users={all} />)
+  expect(html).toContain('href="#/processes?workflow=triage">Разбор ошибок</a><span class="flow-chip ">Опубликован')
+  expect(html).toContain('href="#/processes?workflow=draft-flow">Черновик разбора</a><span class="flow-chip ">Черновик')
+  expect(html).toContain('<span>Репозиторий</span><span>billing-api</span>')
+  expect(html).toContain('href="#/extensions?id=profile%2Freviewer">reviewer')
+  expect(html).toContain('>Личные чаты<')
+  expect(html).toContain('>Чат с MCP<')
+  expect(html).not.toContain('://')
+  expect(html.match(/href="(?!#\/)/g)).toBeNull()
+  expect(renderToStaticMarkup(<UsageList users={[]} none="Никто" />)).toContain('>Никто<')
+  expect(renderToStaticMarkup(<UsageList users="loading" />)).toContain('Узнаём, кто пользуется')
+  expect(renderToStaticMarkup(<UsageList users="error" />)).toContain('role="alert"')
+  expect(renderToStaticMarkup(<UsageList users="signedOut" />)).toContain('Войдите в Codex')
+})
+
+it('rereads the usage on the changes it follows and publishes only the latest answer', async () => {
+  const listeners = new Map<string, () => void>()
+  const stop = vi.fn()
+  let first!: (value: ExtensionUsage) => void
+  const read = vi.fn().mockReturnValueOnce(new Promise<ExtensionUsage>(resolve => { first = resolve }))
+    .mockResolvedValueOnce(usage).mockRejectedValue(new Error('Internal details'))
+  const publish = vi.fn()
+  const close = observeUsage({ on: ((event: string, receive: () => void) => { listeners.set(event, receive); return stop }) as unknown as FlowApi['on'],
+    extensions: { usage: read } }, 4, publish)
+  expect([...listeners.keys()]).toEqual(['workflows.changed', 'config.changed', 'mcp.changed', 'settings.accessChanged'])
+  listeners.get('workflows.changed')!()
+  first({ roles: [], skills: [], servers: [] })
+  await Promise.resolve(); await Promise.resolve()
+  expect(publish.mock.calls).toEqual([[usage]])
+  listeners.get('mcp.changed')!()
+  await Promise.resolve(); await Promise.resolve()
+  expect(publish.mock.calls.at(-1)).toEqual(['error'])
+  close()
+  expect(stop).toHaveBeenCalledTimes(4)
+  expect(read.mock.calls.every(([session]) => session.generation === 4)).toBe(true)
+})
+
+it('shows the roles in every build, with their rights read only and a link to change them', () => {
+  vi.stubGlobal('window', { flow: undefined })
+  const api = { settings: { access: vi.fn() }, on: vi.fn() } as unknown as FlowApi
+  const html = renderToStaticMarkup(<AgentsTab account={{ available: true, method: 'chatgpt', mode: 'live' }} api={api} value={{} as SettingsValues} busy={false} change={vi.fn()} />)
+  vi.unstubAllGlobals()
+  expect(html.match(/role="option"/g)).toHaveLength(3)
+  expect(html).toMatch(/aria-selected="true" data-item="role:analyst"/)
+  for (const block of ['Состояние', 'Права', 'Кто пользуется']) expect(html).toContain(`aria-label="${block}"`)
+  // The live build has no profile files to edit.
+  expect(html).not.toMatch(/Новый профиль|Редактировать файл|Сохранить файл/)
+  const access = { epoch: 1, application: false, repo: false, connections: [], tools: [
+    { role: 'reviewer', name: 'flow_repo_read', selected: 'ask', effective: 'ask', choices: ['ask', 'deny'], description: 'Чтение кода' },
+    { role: 'chat', name: 'flow_watch_list', selected: 'allow', effective: 'allow', choices: ['allow'], description: 'Наблюдения' },
+  ] } as unknown as AccessSettings
+  const rights = renderToStaticMarkup(<RoleRights role="reviewer" access={access} />)
+  expect(rights).toContain('Чтение кода')
+  expect(rights).toContain('>Спросить<')
+  expect(rights).not.toContain('Наблюдения')
+  expect(rights).toContain('>Запрещено<')
+  expect(rights).toContain('href="#/settings?group=permissions"')
+  expect(rights).not.toMatch(/<select|<button|<input/)
+})
+
+it('names the rights of skills from their files', () => {
+  expect(skillRights({ scripted: false, status: 'plain' })).toBe('Без скриптов')
+  expect(skillRights({ scripted: true, status: 'pending' })).toBe('Скрипты · нужно подтверждение')
+  expect(skillRights({ scripted: true, status: 'approved' })).toBe('Скрипты · версия подтверждена')
+})

@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
 import type { Storage } from '@flow/db';
 import type { RunQueue, StepContext } from '@flow/engine';
+import type { Redactor } from '@flow/logging';
 import {
   defaultPresets, graphAgentAnswer, type GraphNode, type Presets, type RunSummary,
 } from '@flow/shared';
@@ -29,6 +30,8 @@ export interface BrowserStepOptions {
   tools: Tools;
   agent: BrowserStepAgent;
   vault: Pick<Vault, 'put' | 'resolve'>;
+  /** A page can show a password the vault knows. The report goes to the run and to the next steps past the queue, which cleans the others. */
+  redactor: Redactor;
   restoreTokens: (tokens: string[]) => Promise<void>;
   presets?: () => Presets | undefined;
   log: (level: 'info' | 'warn', event: string, message: string, run: string) => void;
@@ -44,6 +47,18 @@ const after: Record<'site' | 'signin' | 'stale', string> = {
   signin: 'Человек выполнил вход. Продолжай задачу.',
   stale: 'Страница изменилась, форма не отправлена. Прочитай страницу и подготовь отправку заново.',
 };
+
+/** The queue moves a run to waiting once n8n has parked it; only then can the core wake it. */
+export async function whenParked(db: Storage, queue: () => RunQueue | undefined, runId: string, signal: AbortSignal) {
+  for (let i = 0; i < 600; i++) {
+    signal.throwIfAborted();
+    const run = db.runs.get(runId);
+    if (run.status === 'waiting' && queue()?.recovering(runId) !== true) return;
+    if (!['running', 'waiting'].includes(run.status)) throw new Error('Run ended');
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new Error('Not parked');
+}
 
 export function browserSteps(options: BrowserStepOptions) {
   const { db, tools } = options;
@@ -119,17 +134,6 @@ export function browserSteps(options: BrowserStepOptions) {
       outcomes.delete(id);
     }
   }
-  /** The queue moves a run to waiting once n8n has parked it; only then can the core wake it. */
-  async function parked(runId: string, signal: AbortSignal) {
-    for (let i = 0; i < 600; i++) {
-      signal.throwIfAborted();
-      const run = db.runs.get(runId);
-      if (run.status === 'waiting' && options.queue()?.recovering(runId) !== true) return;
-      if (!['running', 'waiting'].includes(run.status)) throw new Error('Run ended');
-      await new Promise(resolve => setTimeout(resolve, 100));
-    }
-    throw new Error('Not parked');
-  }
   function node(run: RunSummary, nodeId: string): BrowserNode {
     if (!run.version) throw new Error('No graph');
     const found = db.graphs.get(run.workflowId, run.version.revision).graph.nodes.find(item => item.id === nodeId);
@@ -138,7 +142,8 @@ export function browserSteps(options: BrowserStepOptions) {
   }
   /** What the agent before this step reported, as the run keeps it: the same before and after a restart. */
   function context(runId: string) {
-    return db.runs.detail(runId).steps.filter(step => step.kind === 'agent' && step.status === 'completed').at(-1)?.summary ?? undefined;
+    const step = db.runs.detail(runId).steps.findLast(item => item.kind === 'agent' && item.status === 'completed');
+    return step && (db.runs.output(runId, step.id) ?? step.summary ?? undefined);
   }
   function stop(runId: string, outcome: 'cancel' | 'fail', reason: string) {
     options.log('warn', 'browser.step.' + (outcome === 'cancel' ? 'cancelled' : 'failed'), reason, runId);
@@ -247,8 +252,11 @@ export function browserSteps(options: BrowserStepOptions) {
       // A form sent before a restart is not sent again: the step only goes on.
       const sent = db.browserSteps.get(stepId)?.phase === 'sent';
       const meta = sent ? { summary: 'Форма шага отправлена после одобрения во «Входящих» до перезапуска приложения.' } :
-        await work(runId, stepId, signal).then(answer => ({ summary: answer.report.slice(0, 500), model: answer.model, threadId: answer.threadId }));
-      await parked(runId, signal);
+        await work(runId, stepId, signal).then(({ report, model, threadId }) => {
+          const output = options.redactor.text(report);
+          return { summary: output.slice(0, 500), output, model, threadId };
+        });
+      await whenParked(db, options.queue, runId, signal);
       const queue = options.queue();
       if (!queue) throw new Error('No queue');
       queue.resume(runId, () => db.runs.resume(runId, meta));
@@ -259,6 +267,8 @@ export function browserSteps(options: BrowserStepOptions) {
       if (!signal.aborted && !closed) {
         const run = db.runs.get(runId);
         if (['running', 'waiting'].includes(run.status)) stop(runId, 'fail', 'Шаг «Браузер» завершился ошибкой');
+        // The step is over for good: its sealed resume address goes. A closing app keeps it for the restart.
+        if (!['running', 'waiting'].includes(db.runs.get(runId).status)) db.browserSteps.finishRun(runId);
       }
     } finally {
       if (running.get(runId) === controller) {
@@ -292,10 +302,12 @@ export function browserSteps(options: BrowserStepOptions) {
       if (!record || closed) return undefined;
       if (record.attempts >= attempts) {
         options.log('warn', 'browser.step.failed', 'Шаг «Браузер» прерван после трёх перезапусков', run.id);
+        db.browserSteps.finishRun(record.runId);
         return undefined;
       }
       if (record.phase === 'sending') {
         options.log('warn', 'browser.step.failed', 'Приложение закрылось во время отправки формы, и она могла уйти: проверьте сайт', run.id);
+        db.browserSteps.finishRun(record.runId);
         return undefined;
       }
       const token = await unseal(record.resumeCipher, record.runId, record.stepId);
@@ -335,6 +347,7 @@ export function browserSteps(options: BrowserStepOptions) {
       for (const [id, item] of [...outcomes]) if (item.run === run.id) outcomes.delete(id);
       for (const [id, owner] of [...flying]) if (owner === run.id) flying.delete(id);
       tools.endRun(run.id);
+      db.browserSteps.finishRun(run.id);
     },
     close() {
       closed = true;

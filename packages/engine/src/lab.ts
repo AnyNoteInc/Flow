@@ -19,10 +19,10 @@ function latch<T>() {
   return { promise, resolve, reject };
 }
 export async function withLab<T>(runtime: Runtime, root: string, signal: AbortSignal, action: (api: N8nApi) => Promise<T>,
-  perform?: PerformStep, purpose: 'test' | 'editor' = 'test') {
+  perform?: PerformStep) {
   signal.throwIfAborted();
   if (!runtime.extensions) throw new Error('Unsafe lab');
-  const temporary = await ephemeralProfile(root, purpose === 'test' ? 'lab-test' : 'lab-editor');
+  const temporary = await ephemeralProfile(root, 'lab-test');
   const profile = temporary.path;
   let instance: Sidecar | undefined;
   let bridge: Awaited<ReturnType<typeof openBridge>> | undefined;
@@ -36,7 +36,7 @@ export async function withLab<T>(runtime: Runtime, root: string, signal: AbortSi
     // and no production queue. It cannot start again after an error.
     let running = false;
     instance = startSidecar({
-      runtime, profile, slots: 1, isolated: purpose, bridge: bridge?.credentials,
+      runtime, profile, slots: 1, isolated: true, bridge: bridge?.credentials,
       vault: { get: async () => undefined, put: async () => {} },
       onReady: async api => { running = true; ready.resolve(api); },
       onStatus(status) {
@@ -58,7 +58,8 @@ export async function withLab<T>(runtime: Runtime, root: string, signal: AbortSi
 // Project a strict domain graph into a fresh execution plan. No names, expressions,
 // secrets, instructions, URLs or credential references become executable n8n input.
 export function engineType(step: WorkflowDocument['nodes'][number]) {
-  return step.type === 'communicate' ? 'CUSTOM.flowMessage' : step.type === 'browser' ? 'CUSTOM.flowBrowser' :
+  if (step.type === 'communicate' || step.type === 'awaitReply') throw new Error('Removed step');
+  return step.type === 'browser' ? 'CUSTOM.flowBrowser' :
     graphOperation(step) === 'wait' ? 'CUSTOM.flowWait' : 'CUSTOM.flowStep';
 }
 export function graphNodes(value: WorkflowDocument, preview = false) {
@@ -71,7 +72,7 @@ export function graphNodes(value: WorkflowDocument, preview = false) {
       parameters: { operation: 'decision' } },
   ] : [{
     id: step.id, type: engineType(step),
-    position: step.position, parameters: { operation: preview && ['wait', 'communicate', 'browser'].includes(graphOperation(step)) ?
+    position: step.position, parameters: { operation: preview && ['wait', 'browser'].includes(graphOperation(step)) ?
       'preview' : graphOperation(step) },
   }]).map((node, index) => ({ id: node.id, name: 'Step ' + (index + 1), type: node.type, typeVersion: 1,
     position: node.position, parameters: node.parameters }));
@@ -95,13 +96,18 @@ export function draftGraph(graph: WorkflowDocument) {
 const inactive = z.object({ id: z.string().regex(/^[\w-]{1,128}$/), active: z.literal(false) });
 const outcome = z.object({ status: z.literal('success'), executionId: z.string().regex(/^[1-9]\d{0,18}$/) });
 
+/** Five minutes for every agent, which may think for almost that long, and one for the rest. n8n waits an hour at most. */
+export function draftSeconds(graph: WorkflowDocument) {
+  return Math.min(3600, 60 + 300 * graph.nodes.filter(node => node.type === 'agent').length);
+}
 export async function executeDraft(api: Pick<N8nApi, 'request' | 'allowTestWorkflow' | 'testTool'>, graph: WorkflowDocument, runId: string, onCreate: (id: string) => void) {
   const { id } = inactive.parse(await api.request('POST', 'workflows', draftGraph(graph)));
   onCreate(id);
   await api.allowTestWorkflow(id);
+  const seconds = draftSeconds(graph);
   const reply = await api.testTool('test_workflow', {
-    workflowId: id, pinData: { Receive: [{ json: { runId } }] }, timeout: 25,
-  });
+    workflowId: id, pinData: { Receive: [{ json: { runId } }] }, timeout: seconds,
+  }, (seconds + 10) * 1000);
   const timeout = z.object({ status: z.literal('error'), executionId: z.string().regex(/^[1-9]\d{0,18}$/),
     error: z.string().regex(/^Workflow execution timed out after \d+ seconds$/) });
   if (timeout.safeParse(reply).success) throw new EngineTimeout();

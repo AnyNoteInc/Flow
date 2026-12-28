@@ -22,6 +22,11 @@ export function useBrowserCards(generation?: number) {
   return data && data.generation === generation ? data.items : []
 }
 
+/** The host the form goes to, which may be another site than the page's: that is where the data lands. */
+export function formSite(form: { action: string; method: string }) {
+  if (form.method === 'dialog') return undefined
+  try { return new URL(form.action).host || undefined } catch { return undefined }
+}
 function Picture({ card, generation }: { card: BrowserCard; generation: number }) {
   const [url, setUrl] = useState<string>()
   const [error, setError] = useState(false)
@@ -49,7 +54,7 @@ export function BrowserApproval({ card, generation, onResult }: { card: BrowserC
   const { id, digest, version, browserRequest: review } = card
   const { request, run } = review
   // S7-09: a card of a process's browser step. The run goes on by itself; rejecting it cancels the run.
-  const next = run ? 'Прогон продолжится.' : 'Напишите в чате, чтобы агент продолжил.'
+  const next = run ? 'Прогон продолжится.' : 'Агент продолжит в чате.'
   async function decide(decision: 'approve' | 'reject') {
     if (!window.flow || busy) return
     wait(true)
@@ -69,14 +74,14 @@ export function BrowserApproval({ card, generation, onResult }: { card: BrowserC
     <header className="decision-source"><Chip>Встроенный браузер</Chip><span>{run ? 'Процесс «' + run.name + '»' : 'Агент в чате'}</span></header>
     {request.kind === 'signin' ? <>
       <h2>Войти на {review.site}?</h2>
-      <p>Процесс ждёт вашего входа. Откройте вкладку процесса в «Обзоре» → «Браузер», войдите и нажмите «Готово, продолжить» там или здесь.</p>
+      <p>Процесс ждёт вашего входа. Откройте вкладку процесса в «Чате» → «Браузер», войдите и нажмите «Готово, продолжить» там или здесь.</p>
       <p>Адрес · <code>{review.url}</code></p>
     </> : request.kind === 'site' ? <>
       <h2>Разрешить агенту сайт {review.site}?</h2>
       <p>Агент будет читать страницы этого сайта, переходить по ним и заполнять поля. Отправка форм по-прежнему ждёт вашего решения.</p>
       <p>Адрес · <code>{review.url}</code></p>
     </> : <>
-      <h2>Отправить форму на {review.site}?</h2>
+      <h2>Отправить форму на {formSite(request.form) ?? review.site}?</h2>
       <p>Страница · <code>{review.url}</code></p>
       <p>Куда · <code>{request.form.method.toUpperCase()} {request.form.action}</code>{request.form.control && <> · кнопка «{request.form.control}»</>}</p>
       <div className="decision-draft">{request.form.fields.length ? request.form.fields.map((field, index) =>

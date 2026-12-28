@@ -5,14 +5,26 @@ import {
 } from '../src/index.js';
 
 describe('renderer contract', () => {
-  it('binds MCP authentication to the Context7 file revision without accepting a credential or address', () => {
-    const schema = requests['mcp.authenticate'].args;
-    const login = { action: 'signIn', path: 'mcp/context7.toml', revision: 1, generation: 1, digest: 'c'.repeat(64) };
-    expect(schema.safeParse([login]).success).toBe(true);
-    for (const patch of [{ action: 'approve' }, { path: 'mcp/gitlab.toml' }, { bearer: 'example' },
-      { url: 'https://example.invalid' }, { generation: -1 }, { revision: 0 }]) {
-      expect(schema.safeParse([{ ...login, ...patch }]).success).toBe(false);
+  it('binds every action with an MCP server to the revision of its file and never takes an address or a command from the window', () => {
+    const ref = { path: 'mcp/docs.toml', revision: 1, generation: 1, digest: 'c'.repeat(64) };
+    const actions = { 'mcp.connect': {}, 'mcp.disable': {}, 'mcp.remove': {}, 'mcp.authenticate': { action: 'signIn' }, 'mcp.setKey': { value: 'sample-key' } } as const;
+    for (const [channel, input] of Object.entries(actions)) {
+      const schema = requests[channel as keyof typeof actions].args;
+      expect(schema.safeParse([{ ...ref, ...input }]).success).toBe(true);
+      for (const patch of [{ url: 'https://example.invalid' }, { command: 'npx' }, { args: [] }, { bearer: 'example' }, { generation: -1 }, { revision: 0 },
+        { path: '../flow.db' }, { digest: 'c' }]) expect(schema.safeParse([{ ...ref, ...input, ...patch }]).success).toBe(false);
     }
+  });
+
+  it('never returns the value of a key with an MCP server', () => {
+    const card = { path: 'mcp/docs.toml', revision: 1, digest: 'c'.repeat(64), name: 'docs', title: 'docs', origin: { kind: 'user' }, transport: 'http',
+      target: 'https://example.invalid/mcp', variables: [], keys: [{ label: 'DOCS_TOKEN', saved: true }], signedIn: false, status: 'on', agreed: true,
+      tools: [{ name: 'get_issue', wire: 'getIssue', description: 'Reads', access: 'read' }], removed: [], roles: ['chat'], projects: [], workflows: [] };
+    const parse = (patch: object) => requests['mcp.list'].result.safeParse({ items: [{ ...card, ...patch }], errors: [] }).success;
+    expect(parse({})).toBe(true);
+    expect(parse({ keys: [{ label: 'DOCS_TOKEN', saved: true, value: 'sample' }] })).toBe(false);
+    expect(parse({ target: 'https://example.invalid/mcp?api_key=sample' })).toBe(false);
+    expect(parse({ target: 'npx docs\u202e' })).toBe(false);
   });
 
   it('derives method types, including nested namespaces, from the wire schemas', () => {

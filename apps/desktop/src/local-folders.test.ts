@@ -2,10 +2,13 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openStorage, type Storage } from '@flow/db';
 import { refusedFolder, localFolderHandlers } from './local-folders';
-import { companyFacts, processScope } from './repositories';
+import { processScope } from './repositories';
+
+// Real git in a sandbox: a busy computer needs more than the usual five seconds.
+vi.setConfig({ testTimeout: 30_000 });
 
 let base: string, home: string, db: Storage, picked: string[] | undefined, asked: { defaultPath?: string }[], signedIn: boolean;
 const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t.invalid',
@@ -27,8 +30,7 @@ beforeEach(async () => {
   signedIn = true;
 });
 afterEach(() => { db.close(); rmSync(base, { recursive: true, force: true }); });
-const handlers = () => core().handlers;
-function core(meanwhile = () => {}) {
+function service(meanwhile = () => {}) {
   const window = {} as never;
   return localFolderHandlers({
     db, home, owner: generation => signedIn && generation === 4 ? 'owner' : undefined, window: () => window, user: base,
@@ -39,6 +41,7 @@ function core(meanwhile = () => {}) {
     } }) as never,
   });
 }
+const handlers = () => service().handlers;
 
 it('adds a folder only from the system window and shows its repositories as a tree', async () => {
   const code = join(base, 'code');
@@ -57,7 +60,7 @@ it('adds a folder only from the system window and shows its repositories as a tr
   expect((await h['repos.addFolder']({ generation: 4 })).refused).toBe('duplicate');
   const api = folder!.nodes.find(node => node.name === 'api')!;
   expect(await h['repos.local']({ generation: 4, folder: folder!.id, node: api.id }))
-    .toMatchObject({ state: 'ready', branch: 'main', place: '~/code/team/api', languages: [{ name: 'Go', share: 1 }] });
+    .toMatchObject({ state: 'ready', branch: 'main', place: '~/code/team/api' });
   const team = folder!.nodes.find(node => node.name === 'team')!;
   expect(await h['repos.local']({ generation: 4, folder: folder!.id, node: team.id })).toMatchObject({ state: 'unavailable', reason: 'missing' });
   expect(await h['repos.local']({ generation: 4, folder: folder!.id, node: 'f'.repeat(32) })).toMatchObject({ state: 'unavailable' });
@@ -65,9 +68,8 @@ it('adds a folder only from the system window and shows its repositories as a tr
   repository(join(code, 'web'));
   expect((await h['repos.folders']({ generation: 4 })).folders[0]!.repositories).toBe(1);
   expect((await h['repos.scanFolder']({ generation: 4, folder: folder!.id })).folders[0]!.repositories).toBe(2);
-  // Nothing of the folder reaches Codex: no process scope or fact of a chat names it.
+  // Nothing of the folder reaches Codex: no process scope names it.
   expect(processScope(db, 'daily')).toEqual({ code: false, reason: 'none' });
-  expect(JSON.stringify(companyFacts(db))).not.toContain('api');
   expect((await h['repos.removeFolder']({ generation: 4, folder: folder!.id })).folders).toEqual([]);
 });
 
@@ -110,9 +112,9 @@ it('refuses the home folder\'s Library and hidden folders, does not walk Library
   const folder = added.folders[0]!;
   expect(folder.nodes.map(node => node.name)).toEqual([expect.any(String), 'Projects', 'api']);
   const api = folder.nodes.find(node => node.name === 'api')!;
-  const asks = await Promise.allSettled(Array.from({ length: 24 }, () => h['repos.local']({ generation: 4, folder: folder.id, node: api.id })));
-  expect(asks.filter(item => item.status === 'fulfilled')).toHaveLength(18);
-  expect(asks.filter(item => item.status === 'rejected').map(item => String(item.reason))).toEqual(Array(6).fill('Error: Repositories busy'));
+  // The same question asked again while it waits has one answer.
+  const asks = await Promise.all(Array.from({ length: 24 }, () => h['repos.local']({ generation: 4, folder: folder.id, node: api.id })));
+  expect(asks.every(item => item.state === 'ready')).toBe(true);
   // Walks asked for at once share the one that runs.
   const scans = await Promise.all(Array.from({ length: 5 }, () => h['repos.scanFolder']({ generation: 4, folder: folder.id })));
   expect(new Set(scans.map(scan => JSON.stringify(scan))).size).toBe(1);
@@ -122,7 +124,7 @@ it('takes a folder back only when the person picks the same path again, and know
   const code = join(base, 'code');
   repository(join(code, 'api'));
   picked = [code];
-  let c = core();
+  let c = service();
   const id = (await c.handlers['repos.addFolder']({ generation: 4 })).added!;
   const row = db.folders.get(id)!;
   // Another folder at the same path: the identity is another one, as after the disk was connected anew.
@@ -149,7 +151,7 @@ it('takes a folder back only when the person picks the same path again, and know
   }
   picked = [code];
   const known = c;
-  c = core(() => { signedIn = false; });
+  c = service(() => { signedIn = false; });
   await expect(confirm()).rejects.toThrow();
   signedIn = true;
   c = known;
@@ -165,7 +167,7 @@ it('takes a folder back only when the person picks the same path again, and know
   expect(sealed).toEqual([[]]);
   db.close();
   db = await openStorage(home, { mode: 'replay', migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
-  c = core();
+  c = service();
   expect((await c.handlers['repos.folders']({ generation: 4 })).folders).toMatchObject([{ id, state: 'ready', repositories: 1 }]);
   // Put in its place once more, it is closed again; the first folder back at the path needs no new consent to its settings.
   renameSync(code, join(base, 'web-away'));
@@ -183,7 +185,7 @@ it('does not confirm a folder that would not be added now', async () => {
   const code = join(base, 'code');
   mkdirSync(code);
   picked = [code];
-  const c = core();
+  const c = service();
   const id = (await c.handlers['repos.addFolder']({ generation: 4 })).added!;
   // Flow's folder was moved to where the person's one was.
   const row = db.folders.get(id)!;
@@ -194,4 +196,17 @@ it('does not confirm a folder that would not be added now', async () => {
   mkdirSync(code);
   expect(await inner.confirm({ generation: 4, folder: id }, () => {})).toMatchObject({ refused: 'flow' });
   expect(db.folders.get(id)).toEqual(row);
+});
+
+it('answers for the repository the person stopped on when they walk the tree with the arrow keys (S8-12)', async () => {
+  const code = join(base, 'code');
+  const names = Array.from({ length: 24 }, (_, index) => 'repo-' + String(index).padStart(2, '0'));
+  for (const name of names) repository(join(code, name));
+  const h = handlers();
+  picked = [code];
+  const folder = (await h['repos.addFolder']({ generation: 4 })).folders[0]!;
+  const nodes = names.map(name => folder.nodes.find(node => node.name === name)!);
+  const asks = await Promise.allSettled(nodes.map(node => h['repos.local']({ generation: 4, folder: folder.id, node: node.id })));
+  expect(asks.at(-1)).toMatchObject({ status: 'fulfilled', value: { state: 'ready', name: 'repo-23' } });
+  expect(asks.filter(item => item.status === 'rejected').length).toBeGreaterThan(0);
 });

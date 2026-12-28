@@ -6,6 +6,7 @@ import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
 import { launch } from './support/launch.mjs';
 import { card, teamCore } from './support/team-core.mjs';
+import { joinTeam, teamState } from './support/team-device.mjs';
 
 async function files(folder) {
   const found = [];
@@ -16,7 +17,7 @@ async function files(folder) {
   return found;
 }
 
-test('enrolls the desktop through settings, decides a team card and shows when the server is gone',
+test('enrolls the desktop with a one-time code, decides a team card and reports when the server is gone',
   { timeout: 180_000 }, async () => {
     const root = await realpath(tmpdir());
     const home = await mkdtemp(join(root, 'flow-teammode-'));
@@ -39,25 +40,17 @@ test('enrolls the desktop through settings, decides a team card and shows when t
       app = await launch(home);
       let page = await app.firstWindow();
       page.setDefaultTimeout(20_000);
-      await page.getByRole('link', { name: 'Настройки', exact: true }).click();
-      await page.getByRole('button', { name: 'Режим развёртывания', exact: true }).click();
-      const modes = page.getByRole('group', { name: 'Режим' });
-      assert.equal(await modes.getByRole('button', { name: 'Соло' }).getAttribute('aria-pressed'), 'true');
-      assert.equal(await modes.getByRole('button', { name: 'Команда' }).isDisabled(), true);
+      await page.locator('h1').waitFor();
+      const before = await page.evaluate(() => window.flow.team.status());
+      assert.deepEqual([before.mode, before.enrolled], ['solo', false]);
+      await assert.rejects(page.evaluate(() => window.flow.team.mode('team')));
 
-      await page.getByLabel('Адрес сервера').fill(core.address.slice(0, -1));
-      await page.getByLabel('Код приглашения').fill('ABCD-EFGH-JKMN-PQRS');
-      await page.getByRole('button', { name: 'Подключить устройство' }).click();
-      await page.getByText('Код приглашения не подошёл').waitFor();
+      const refused = await page.evaluate(input => window.flow.team.enroll(input), { server: core.address, code: 'ABCD-EFGH-JKMN-PQRS' });
+      assert.deepEqual([refused.enrolled, refused.problem], [false, 'code']);
       const code = core.store.issueCode({ id: core.store.userId('Анна'), name: 'Анна' }, 24);
-      await page.getByLabel('Код приглашения').fill(code.toLowerCase());
-      await page.getByRole('button', { name: 'Подключить устройство' }).click();
-      await page.getByRole('button', { name: 'Отключить устройство' }).waitFor();
+      const view = await joinTeam(page, core.address, code);
       assert.equal(core.store.devices().length, 1);
-
-      await modes.getByRole('button', { name: 'Команда' }).click();
-      await page.getByText('Подключено · Анна · сервер 0.1.0').waitFor();
-      const view = await page.evaluate(() => window.flow.team.status());
+      assert.deepEqual([view.mode, view.status.user.name, view.status.version], ['team', 'Анна', '0.1.0']);
       assert.equal(JSON.stringify(view).includes('flt_'), false);
 
       const created = card(core);
@@ -75,14 +68,12 @@ test('enrolls the desktop through settings, decides a team card and shows when t
         await window.flow.settings.backup(), await window.flow.logs.exportForSupport('current')]);
       assert.match(written[3], /^logs\/support\/.+\.tar\.gz$/);
 
-      // The server goes away: a banner says what stops working, personal processes stay.
+      // The server goes away: the core reports it and keeps the team mode.
       await core.server.close();
-      const banner = page.getByRole('alert').filter({ hasText: 'Сервер команды недоступен' });
-      await banner.getByText('Нет связи с сервером команды.').waitFor();
-      await banner.getByText('Личные процессы продолжают работать').waitFor();
+      assert.equal((await teamState(page, 'unreachable')).mode, 'team');
 
       // The choice survives a restart. The QA build keeps the device key only in memory,
-      // so after the restart the server is told no key and the banner asks to enroll again.
+      // so after the restart the core has no key to show and the device has to enroll again.
       await app.close();
       app = undefined;
       // Only the reference to the token is stored: rule 8 on the desktop.
@@ -92,14 +83,10 @@ test('enrolls the desktop through settings, decides a team card and shows when t
       app = await launch(home);
       page = await app.firstWindow();
       page.setDefaultTimeout(20_000);
-      const again = page.getByRole('alert').filter({ hasText: 'Сервер команды недоступен' });
-      await again.getByText('Подключите устройство заново').waitFor();
-      await again.getByRole('link', { name: 'Режим развёртывания' }).click();
-      assert.equal(await page.getByRole('group', { name: 'Режим' }).getByRole('button', { name: 'Команда' })
-        .getAttribute('aria-pressed'), 'true');
-      await page.getByRole('button', { name: 'Отключить устройство' }).click();
-      await page.getByRole('group', { name: 'Режим' }).getByRole('button', { name: 'Команда' }).and(page.locator('[disabled]')).waitFor();
-      await again.waitFor({ state: 'detached' });
+      await page.locator('h1').waitFor();
+      assert.equal((await teamState(page, 'unauthorized')).mode, 'team');
+      const forgotten = await page.evaluate(() => window.flow.team.forget());
+      assert.deepEqual([forgotten.mode, forgotten.enrolled, forgotten.status.state], ['solo', false, 'solo']);
       await app.close();
       app = undefined;
 
@@ -108,7 +95,7 @@ test('enrolls the desktop through settings, decides a team card and shows when t
       assert.equal(issued.length, 1);
       // The resume address of the card (its signature) stays on the server; the word «webhook-waiting»
       // itself is in the shared schema and so in compiled code caches.
-      const canaries = [issued[0], code, code.toLowerCase(), '?signature=' + 'e'.repeat(64)];
+      const canaries = [issued[0], code, '?signature=' + 'e'.repeat(64)];
       const profile = await files(home);
       for (const name of written) assert.ok(profile.some(path => path.endsWith(name)), name);
       for (const path of profile) {

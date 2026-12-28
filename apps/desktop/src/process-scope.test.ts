@@ -3,14 +3,11 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { openStorage, type Storage } from '@flow/db';
-import type { RepositoryConfig, ServiceConnection } from '@flow/shared';
-import { companyTargets, processScope } from './repositories';
+import type { RepositoryConfig } from '@flow/shared';
+import { examples, processScope } from './repositories';
 
 let db: Storage, home: string;
-// Outside the test profile the repositories come from the company GitLab connection (S6-17.3d1).
-const gitlab: ServiceConnection = { kind: 'gitlab', name: 'gitlab', origin: 'https://git.corp.example/',
-  projects: ['store/catalog-api', 'store/shipping-api'], token: '${secret:company.gitlab.token}' };
-const [first, second] = companyTargets([gitlab]);
+const [first, second] = examples;
 const config = (target = first!, patch: Partial<RepositoryConfig> = {}): RepositoryConfig => ({
   id: target.id, remote: target.remote, enabled: true, perimeter: false, links: {}, source: 'clone', defaultBranch: 'main',
   setup: 'pnpm install', test: 'pnpm test', agents: ['developer'], workflows: ['payment-incident'], ...patch,
@@ -19,8 +16,7 @@ const save = (item: RepositoryConfig) => db.repos.save(item, db.repos.get(item.i
 beforeEach(async () => {
   home = mkdtempSync(join(realpathSync(tmpdir()), 'flow-scope-'));
   for (const name of ['state', 'backups']) mkdirSync(join(home, name), { recursive: true });
-  db = await openStorage(home, { mode: 'live', migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
-  db.companyConnections.save(gitlab, null);
+  db = await openStorage(home, { mode: 'replay', migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
 });
 afterEach(() => { db.close(); rmSync(home, { recursive: true, force: true }); });
 

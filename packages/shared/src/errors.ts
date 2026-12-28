@@ -6,10 +6,20 @@ const messages = {
   INVALID_REQUEST: 'Некорректные параметры запроса.',
   INVALID_RESPONSE: 'Некорректный ответ приложения.',
   NOT_IMPLEMENTED: 'Действие пока недоступно.',
+  CONFLICT: 'Данные изменились. Обновите их и повторите.',
   INTERNAL_ERROR: 'Не удалось выполнить действие.',
 } as const;
 
 export type IpcErrorCode = keyof typeof messages;
+
+/** A refusal the window may know the kind of. Every other exception crosses IPC as INTERNAL_ERROR. */
+export class Refusal extends Error {
+  readonly code: 'CONFLICT' | 'INVALID_REQUEST';
+  constructor(code: Refusal['code']) {
+    super(messages[code]);
+    this.code = code;
+  }
+}
 
 export const ipcErrorSchema = z.strictObject({
   code: z.enum(Object.keys(messages) as IpcErrorCode[]),

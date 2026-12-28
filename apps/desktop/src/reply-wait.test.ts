@@ -1,10 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openStorage, type Storage } from '@flow/db';
 import { createWatcher, type Watcher } from '@flow/watch';
-import { replyWaits, type ReplyWaits } from './reply-wait';
+import { observationHit, type GraphNode, type ObservationView } from '@flow/shared';
+import { replyWaits, type ObservedWaits, type ReplyWaits } from './reply-wait';
 
 let home: string;
 let db: Storage;
@@ -35,7 +37,7 @@ beforeEach(async () => {
     const result = db.runs.finish(id, 'cancelled');
     if (result) pending.changed(result.run);
   });
-  pending = replyWaits(db.runs, { resumeWait, cancel }, engine, current, failed);
+  pending = replyWaits(db.runs, { resumeWait, cancel, fail: vi.fn() }, engine, current, failed);
   runId = launch('early');
 });
 
@@ -112,7 +114,7 @@ it('revokes both runs at the deadline before the timer fires without recursively
 
 it.each([owner, 'b'.repeat(64)])('never rebinds an old queued wait after sign-in (%s)', account => {
   let active = owner;
-  const after = replyWaits(db.runs, { resumeWait, cancel }, engine, () => active, failed);
+  const after = replyWaits(db.runs, { resumeWait, cancel, fail: vi.fn() }, engine, () => active, failed);
   const { run } = db.runs.enqueue('daily', {
     source: 'manual', key: 'paused', title: 'Проверка', project: 'billing', time: new Date().toISOString(),
   }, 0, { revision: 1, digest: 'c'.repeat(64) });
@@ -132,27 +134,59 @@ it.each([owner, 'b'.repeat(64)])('never rebinds an old queued wait after sign-in
   expect(engine.list(owner).some(item => item.runId === run.id)).toBe(false);
 });
 
-// S6-17.3b: outside the test profile a wait follows a comment on the named MR or issue of the run's project.
-it('waits for the named merge request or issue of the run project outside the test profile', () => {
+// S8-10: a process waits for an observation of anything.
+const subject = { kind: 'page' as const, url: 'https://status.example/', login: false };
+const observed: Extract<GraphNode, { type: 'wait' }> = { id: 'response', name: 'Когда поднимут', type: 'wait', position: [0, 0],
+  parameters: { subject, rule: { kind: 'contains', text: 'Работает' }, everyMinutes: 15, timeoutMinutes: 60 } };
+function observing() {
   pending.revoke();
-  const live = replyWaits(db.runs, { resumeWait, cancel }, engine, () => owner, failed, db, true);
-  const start = (key: string, project: string) => {
-    const { run } = db.runs.enqueue('daily', { source: 'manual', key, title: 'Проверка', project, time: new Date().toISOString() },
-      0, { revision: 1, digest: 'c'.repeat(64) });
-    live.changed(run);
-    const started = db.runs.claim(10, ['daily'])!;
-    db.runs.bind(run.id, key === 'mr' ? '51' : key === 'issue' ? '52' : '53', 'flow');
-    db.runs.begin(run.id, 'wait', 'response');
-    return { run: started, executionId: key === 'mr' ? '51' : key === 'issue' ? '52' : '53' };
-  };
-  const register = (key: string, parameters: { source: 'gitlab' | 'jira' | 'sentry'; target: string }) => {
-    const { run, executionId } = start(key, 'payments');
-    live.register({ run, previous: [], signal: new AbortController().signal, request: { runId: run.id, executionId, nodeId: 'response', kind: 'wait' } },
-      { id: 'response', name: 'Ожидание', type: 'wait', position: [0, 0], parameters: { ...parameters, timeoutMinutes: 30 } });
-  };
-  register('mr', { source: 'gitlab', target: 'mr-58' });
-  register('issue', { source: 'jira', target: 'PAY-12' });
-  expect(engine.list(owner).filter(item => item.status === 'waiting').map(item => [item.source, item.project, item.target, item.condition.event]))
-    .toEqual(expect.arrayContaining([['gitlab', 'payments', 'mr-58', 'mr.comment'], ['jira', 'pay', 'PAY-12', 'issue.comment']]));
-  expect(() => register('sentry', { source: 'sentry', target: '5521' })).toThrow('Inactive wait');
+  const start = vi.fn<ObservedWaits['start']>((user, run, title, parameters) => ({ ...parameters, version: 2, id: randomUUID(), revision: 1, title, repeat: false,
+    action: { kind: 'notify' }, creator: 'process', runId: run.id, status: 'waiting', createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 1000).toISOString(),
+    checkedAt: null, nextAt: null, error: null, last: null, timeoutMinutes: undefined }) as never);
+  const cancelRun = vi.fn(), fail = vi.fn();
+  const waits = replyWaits(db.runs, { resumeWait, cancel, fail }, engine, () => owner, failed, { start, cancelRun });
+  const { run } = db.runs.enqueue('daily', { source: 'manual', key: 'observed', title: 'Проверка', project: 'billing', time: new Date().toISOString() },
+    0, { revision: 1, digest: 'c'.repeat(64) });
+  waits.changed(run);
+  const started = db.runs.claim(10, ['daily'])!;
+  db.runs.bind(run.id, '51', 'flow');
+  db.runs.begin(run.id, 'wait', 'response');
+  waits.register({ run: started, previous: [], signal: new AbortController().signal, request: { runId: run.id, executionId: '51', nodeId: 'response', kind: 'wait' } }, observed);
+  const item = start.mock.results[0]!.value as ObservationView;
+  const hit = (patch: object = {}) => observationHit.parse({ version: 2, id: randomUUID(), watchId: item.id, revision: 1, eventId: randomUUID(), runId: run.id, kind: 'page',
+    title: item.title, shown: subject.url, creator: 'process', expired: false, at: new Date().toISOString(), action: { kind: 'notify' }, summary: 'Появился текст «Работает».',
+    facts: { state: 'open' }, ...patch });
+  const pause = async () => { db.runs.wait(run.id); waits.changed(db.runs.get(run.id)); await Promise.resolve(); };
+  return { waits, run, hit, pause, start, cancelRun, fail };
+}
+it('goes on with what the observation found, under the name of the step', async () => {
+  const { waits, run, hit, pause, start } = observing();
+  expect(start).toHaveBeenCalledExactlyOnceWith(owner, expect.objectContaining({ id: run.id }), 'Когда поднимут', observed.parameters);
+  waits.observed(owner, hit({ watchId: randomUUID() }));
+  expect(waits.found(run.id)).toBeUndefined();
+  waits.observed(owner, hit());
+  await pause();
+  expect(resumeWait).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ runId: run.id }), 'reply', 'Условие выполнено. Появился текст «Работает».');
+  expect(waits.found(run.id)).toMatchObject({ title: 'Когда поднимут', facts: { state: 'open' } });
+});
+it('goes on without an answer when the time is up, and fails at once when nobody can read it', async () => {
+  const late = observing();
+  await late.pause();
+  late.waits.observed(owner, late.hit({ eventId: undefined, expired: true, facts: undefined }));
+  expect(resumeWait).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'timeout', 'Срок истёк, условие не выполнилось');
+  expect(late.waits.found(late.run.id)).toBeUndefined();
+});
+it.each([['signin', true], ['access', true], ['gone', true], ['variable', true], ['unsupported', true], ['offline', false], ['quota', false], ['check', false]])(
+  'on «%s» the run fails only when no later reading can help (%s)', async (trouble, fails) => {
+    const { waits, run, hit, pause, fail } = observing();
+    await pause();
+    waits.observed(owner, hit({ trouble, facts: undefined }));
+    expect(fail.mock.calls).toEqual(fails ? [[run.id]] : []);
+    expect(resumeWait).not.toHaveBeenCalled();
+  });
+it('withdraws the observation with its run, and stops the run when the person stops the observation', () => {
+  const stopped = observing();
+  const { run } = db.runs.finish(stopped.run.id, 'cancelled')!;
+  stopped.waits.changed(run);
+  expect(stopped.cancelRun).toHaveBeenCalledExactlyOnceWith(owner, stopped.start.mock.results[0]!.value.id, run.id);
 });

@@ -33,7 +33,7 @@ export type PageAnswer =
   | { ok: true; lines?: string[]; truncated?: boolean; form?: PageForm; found?: boolean; rects?: number[][]; width?: number;
     url?: string; action?: string; typed?: string[]; title?: string }
   | { ok: false; error: PageError };
-export type PageError = 'ref' | 'secret' | 'kind' | 'submit' | 'form' | 'option' | 'disabled' | 'large' | 'changed' | 'signin' | 'repeated';
+export type PageError = 'ref' | 'secret' | 'kind' | 'submit' | 'form' | 'option' | 'disabled' | 'large' | 'changed' | 'signin' | 'repeated' | 'target';
 
 // The function is turned into text and called with its operation as a JSON literal.
 function page(input: PageOperation): PageAnswer {
@@ -295,12 +295,19 @@ function page(input: PageOperation): PageAnswer {
   function destination(form: HTMLFormElement, used: Element | null) {
     const method = used?.hasAttribute('formmethod') ? (used as HTMLButtonElement).formMethod : formGet<string>(form, 'method');
     const action = used?.hasAttribute('formaction') ? (used as HTMLButtonElement).formAction : formGet<string>(form, 'action');
-    const target = used?.hasAttribute('formtarget') ? (used as HTMLButtonElement).formTarget : formGet<string>(form, 'target');
+    // Without a target of the form or its button, the document's <base target> decides.
+    const target = used?.hasAttribute('formtarget') ? (used as HTMLButtonElement).formTarget : formGet<string>(form, 'target') ||
+      (document.querySelector('base[target]')?.getAttribute('target') ?? '');
     return { method: (method === 'post' || method === 'dialog' ? method : 'get') as PageForm['method'], action, target };
+  }
+  /** The answer comes into this tab: `_top` and `_parent` of the top document are the document itself. */
+  function sameTab(target: string) {
+    const name = target.toLowerCase();
+    return !name || name === '_self' || ((name === '_top' || name === '_parent') && window.top === window);
   }
   /** Exactly what the form would send: the entries of FormData, with the button, every selected option and dirname. */
   const typedNames: string[] = [];
-  function describe(form: HTMLFormElement, used: Element | null): PageForm | 'large' | 'repeated' {
+  function describe(form: HTMLFormElement, used: Element | null): PageForm | 'large' | 'repeated' | 'target' {
     const fields: PageField[] = [];
     const owned = elements(form);
     typedNames.length = 0;
@@ -318,7 +325,10 @@ function page(input: PageOperation): PageAnswer {
       const shownBy = items.find(item => (item as HTMLInputElement).checked) ?? items[0];
       fields.push({ name: key, label: hidden || !shownBy ? '' : name(shownBy), secret: covered, value: covered ? '' : text });
     }
-    const { method, action } = destination(form, used);
+    const { method, action, target } = destination(form, used);
+    // Only into this tab: an answer in another window or frame is out of the guard of the agent's tab, and a target the
+    // page sets after the approval would not be seen. Checked again when the form is sent.
+    if (method !== 'dialog' && !sameTab(target)) return 'target';
     if (action.length > 2048) return 'large';
     // The card is kept in the database and names both addresses as they are: a password in one of them gets no card.
     if (known(action) || known(location.href)) return 'repeated';
@@ -404,6 +414,8 @@ function page(input: PageOperation): PageAnswer {
     const boxes = everywhere.flatMap(root => [...root.querySelectorAll('input, textarea, select')])
       .filter(item => secret(item) || above.has(item) || known(item.getAttribute('placeholder') ?? ''))
       .map(item => item.getBoundingClientRect());
+    // A frame is another document this script does not see into: a sign-in in it may show a password as text.
+    boxes.push(...everywhere.flatMap(root => [...root.querySelectorAll('iframe, frame, embed, object')]).map(item => item.getBoundingClientRect()));
     for (const item of texts) {
       const range = document.createRange();
       range.selectNodeContents(item);
@@ -433,7 +445,7 @@ function page(input: PageOperation): PageAnswer {
       (item instanceof HTMLTextAreaElement && item.value !== item.defaultValue) ||
       (item instanceof HTMLSelectElement && [...item.options].some(option => option.selected !== option.defaultSelected))));
     const { method, action, target } = destination(form, null);
-    if (changed || method !== 'post' || (target && target !== '_self')) return { ok: false, error: 'signin' };
+    if (changed || method !== 'post' || !sameTab(target)) return { ok: false, error: 'signin' };
     if (input.op === 'signin') return { ok: true, url: location.href, action };
     if (location.href !== input.url || action !== input.action) return { ok: false, error: 'changed' };
     fill(user, input.username);

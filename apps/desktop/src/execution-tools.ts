@@ -31,6 +31,11 @@ const consequence = {
   retry: 'Новый прогон получит те же входные данные. Предыдущие разрешения и решения не переносятся.',
 };
 
+/** What a wait found is the text of a page or a tool: the next steps of the run do not get it, and a chat gets it as such. */
+export function told(kind: string, summary: string, step: boolean) {
+  if (kind !== 'wait') return { summary };
+  return step ? { summary: summary.startsWith('Условие выполнено') ? 'Условие выполнено' : 'Ожидание закончилось' } : { summary, untrusted: true };
+}
 export function executionTools({ db, deploy, queue, catalog, commands, builtinReady, logs, redactor }: Options) {
   const { tools, add } = toolCatalog(executionInputs);
   const clean = (value: string, length: number) => {
@@ -50,16 +55,16 @@ export function executionTools({ db, deploy, queue, catalog, commands, builtinRe
       source: row.event.source, title: clean(row.event.title, 120), project: clean(row.event.project, 64) };
   }
   add('execution_list', 'Последние прогоны с фильтром по процессу и состоянию', (input, ctx) => {
-    if (ctx.subject.runId || (ctx.subject.workflowId && input.workflowId && input.workflowId !== ctx.subject.workflowId))
+    if (ctx.subject.workflowId && input.workflowId && input.workflowId !== ctx.subject.workflowId)
       throw new Error('Outside thread scope');
-    return { items: db.runs.recent({ ...input, workflowId: ctx.subject.workflowId ?? input.workflowId },[]).map(preview) };
+    return { items: db.runs.recent({ ...input, workflowId: ctx.subject.workflowId ?? input.workflowId }).map(preview) };
   });
   add('execution_get', 'Состояние и краткие результаты последних шагов прогона', ({ id }, ctx) => {
     const run = scoped(id, ctx);
     const { steps } = db.runs.detail(id);
     return { ...preview(run), omitted: Math.max(0, steps.length - 30),
       steps: steps.slice(-30).map(({ kind, nodeId, status, summary, model, startedAt, finishedAt }) =>
-        ({ kind, nodeId, status, summary: summary && clean(summary, 200), model: model && clean(model, 60), startedAt, finishedAt })) };
+        ({ kind, nodeId, status, ...summary && told(kind, clean(summary, 200), !!ctx.subject.runId), model: model && clean(model, 60), startedAt, finishedAt })) };
   });
   add('execution_logs', 'Очищенные последние сообщения журнала прогона', async ({ id, limit = 30 }, ctx) => {
     scoped(id, ctx);
@@ -125,6 +130,7 @@ export function executionTools({ db, deploy, queue, catalog, commands, builtinRe
       requester: ctx.subject.threadId, role: ctx.subject.role, tool: tool[action.operation], workflowId: id,
       action, current: action.version ? db.graphs.applied(id) : null,
       changes: [consequence[action.operation]], rights: db.publications.rights(id),
+      ...(ctx.subject.conversation && { conversation: ctx.subject.conversation }),
     });
     ctx.check();
     if (ctx.decision === 'ask') return commands.request(command, ctx);

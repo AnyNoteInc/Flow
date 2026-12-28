@@ -1,91 +1,93 @@
 import { useEffect, useState } from 'react'
-import { Button, Field, Option, Select } from '@flow/design-system'
+import { Button, Notice, Option, Row, Rows, Select, Switch } from '@flow/design-system'
 import type { MemoryPreferences, ProcessMemorySettings } from '@flow/shared'
+import { FolderOpen, Trash2 } from './icons'
 import { useOwnerGeneration } from './owner'
+import { ProcessCodexMemory } from './process-codex-memory'
+import type { SettingProps } from './profile-settings'
 
 const days = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье']
-const scopes = [['workflow', 'Процессы'], ['agent', 'Роли агентов'], ['repo', 'Репозитории']] as const
 const hours = Array.from({ length: 24 }, (_, i) => i)
+const budgets = [[0, 'Не передавать'], [2000, 'Немного'], [4000, 'Обычно'], [8000, 'Больше'], [16_000, 'Как можно больше']] as const
 
-function Rules({ generation }: { generation: number }) {
+function Notes({ generation }: { generation: number }) {
   const [saved, show] = useState<MemoryPreferences>()
-  const [draft, change] = useState<ProcessMemorySettings>()
-  const [budget, limit] = useState('')
-  const [status, report] = useState<'loading' | 'ready' | 'busy' | 'saved' | 'failed'>('loading')
-  const [revision, refresh] = useState(0)
+  const [state, report] = useState<'ready' | 'busy' | 'failed' | 'closed'>('busy')
+  const [attempt, retry] = useState(0)
   useEffect(() => {
     let active = true
-    report('loading')
-    if (!window.flow) { report('failed'); return }
-    void window.flow.memory.settings({ generation }).then(next => {
-      if (!active) return
-      show(next)
-      change(next.value)
-      limit(String(next.value.budget))
-      report('ready')
-    }, () => { if (active) report('failed') })
+    void window.flow!.memory.settings({ generation }).then(next => { if (active) { show(next); report('ready') } },
+      () => { if (active) report('closed') })
     return () => { active = false }
-  }, [generation, revision])
-  const retry = <Button variant="text" onClick={() => refresh(revision + 1)}>Загрузить заново</Button>
-  if (status === 'loading') return <p role="status">Загружаем правила памяти…</p>
-  if (!draft || !saved) return <p role="alert">Проверьте, доступна ли память этого профиля. {retry}</p>
-  const valid = /^\d{1,5}$/.test(budget) && Number(budget) <= 16384
-  const busy = status === 'busy'
-  const value = { ...draft, budget: Number(budget) }
-  const dirty = JSON.stringify(value) !== JSON.stringify(saved.value)
-  const update = (fields: Partial<ProcessMemorySettings>) => { change({ ...draft, ...fields }); report('ready') }
-  async function save() {
-    if (!window.flow || !saved || busy || !dirty || !valid) return
+  }, [generation, attempt])
+  if (state === 'closed') return <Notice kind="warning" action={<a href="#/memory">Открыть «Память»</a>}>Настройки заметок сейчас закрыты.</Notice>
+  if (!saved) return <p role="status">Загружаем настройки заметок…</p>
+  const { value, revision } = saved, busy = state === 'busy'
+  async function change(patch: Partial<ProcessMemorySettings>) {
+    if (busy) return
     report('busy')
     try {
-      const next = await window.flow.memory.configure({ generation, revision: saved.revision, value })
-      show(next)
-      change(next.value)
-      limit(String(next.value.budget))
-      report('saved')
+      show(await window.flow!.memory.configure({ generation, revision, value: { ...value, ...patch } }))
+      report('ready')
     } catch { report('failed') }
   }
-  return <fieldset className="memory-rules" disabled={busy}>
-    <legend>Память процессов</legend>
-    <label className="preference-row">
-      <span>Объём контекста<small>От 0 до 16 384 знаков вместе со ссылками на источники. При нуле тред запускается без пакета памяти.</small></span>
-      <Field type="number" min={0} max={16384} step={1} aria-label="Объём контекста" aria-invalid={!valid}
-        value={budget} onChange={e => { limit(e.target.value); report('ready') }} />
-    </label>
-    <div><h3>Автоматически принимать проверенные факты</h3>
-      <p>Только новые результаты внутренних проверок. Для писем, веб-страниц, внешних инструментов, предпочтений и сведений о людях всегда требуется ваше решение.</p>
-    </div>
-    {scopes.map(([kind, label]) => <label key={kind} className="preference-row">
-      <span>{label}</span>
-      <input className="flow-switch" type="checkbox" role="switch" aria-label={'Автопринятие · ' + label}
-        checked={draft.automatic.includes(kind)} onChange={e => update({ automatic:
-          e.target.checked ? [...draft.automatic, kind] : draft.automatic.filter(item => item !== kind) })} />
-    </label>)}
-    <label className="preference-row">
-      <span>Еженедельная уборка<small>Показывать предложения во «Входящих». Каждую правку нужно подтвердить отдельно.</small></span>
-      <input className="flow-switch" type="checkbox" role="switch" aria-label="Еженедельная уборка" checked={draft.cleanup}
-        onChange={e => update({ cleanup: e.target.checked })} />
-    </label>
-    <div className="preference-row">
-      <span>По местному времени</span>
-      <Select disabled={!draft.cleanup} aria-label="День уборки" value={draft.weekday} onChange={next => update({ weekday: Number(next) })}>
+  const known: readonly (readonly [number, string])[] = budgets.some(([size]) => size === value.budget) ? budgets : [...budgets, [value.budget, 'Свой объём']]
+  return <Rows title="Заметки «Потока»">
+    <Row label="Сколько заметок получает процесс" hint="Сначала закреплённые и подходящие к задаче. Остальные агент находит поиском.">
+      <Select aria-label="Сколько заметок получает процесс" disabled={busy} value={value.budget} onChange={next => void change({ budget: Number(next) })}>
+        {known.map(([size, name]) => <Option key={size} value={size}>{name}{!!size && ' · до ' + size.toLocaleString('ru-RU') + ' знаков'}</Option>)}
+      </Select>
+    </Row>
+    <Switch label="Уборка раз в неделю" hint="Находит повторы, противоречия и устаревшее. Решаете вы, во «Входящих»." disabled={busy}
+      checked={value.cleanup} onChange={cleanup => void change({ cleanup })} />
+    {value.cleanup && <Row label="Когда убирать">
+      <Select disabled={busy} aria-label="День уборки" value={value.weekday} onChange={next => void change({ weekday: Number(next) })}>
         {days.map((day, i) => <Option value={i + 1} key={day}>{day}</Option>)}
       </Select>
-      <Select disabled={!draft.cleanup} aria-label="Время уборки" value={draft.hour} onChange={next => update({ hour: Number(next) })}>
+      <Select disabled={busy} aria-label="Время уборки" value={value.hour} onChange={next => void change({ hour: Number(next) })}>
         {hours.map(hour => <Option key={hour} value={hour}>{String(hour).padStart(2, '0')}:00</Option>)}
       </Select>
-    </div>
-    <div className="memory-rule-actions">
-      <Button disabled={!dirty || !valid} onClick={() => void save()}>Сохранить правила</Button>
-      {!valid && <span role="alert">Укажите целое число от 0 до 16 384.</span>}
-      {status === 'saved' && <span role="status">Правила памяти сохранены</span>}
-      {status === 'failed' && <span role="alert">Не удалось сохранить. Проверьте последнюю версию. {retry}</span>}
-    </div>
-  </fieldset>
+    </Row>}
+    {state === 'failed' && <Notice kind="error" action={<Button variant="text" onClick={() => retry(attempt + 1)}>Загрузить заново</Button>}>
+      Не удалось сохранить: настройки изменились в другом месте.</Notice>}
+  </Rows>
 }
 
-export function MemorySettings() {
+/** `act` runs an action of Codex memory and reports its failure below the form. */
+export function MemorySettings({ value, busy, change, account, api, act }: SettingProps & {
+  act: (action: () => Promise<unknown>) => void
+}) {
   const generation = useOwnerGeneration()
-  return generation === undefined ? <p>Правила памяти процессов доступны после входа в учебный профиль.</p> :
-    <Rules key={generation} generation={generation} />
+  const available = account?.memoryAccess === 'ready'
+  const remember = available && value.memoryEnabled === true
+  const reserve = value.memoryMinRemaining ?? 30
+  return <>
+    {account?.mode === 'replay' && <p className="memory-example">Договорённость в записи действует до перезапуска. Для проверки открывается отдельная тестовая папка.
+      В личном чате выберите «Показывай суммы в рублях». Затем начните новую сессию и спросите о валюте.
+      В примере осталось 65 % лимита. <a href="#/overview">Перейти в чат</a></p>}
+    <Rows title="Память Codex в чате">
+      {!available && account?.mode !== 'smoke' && <Notice kind="warning">{account?.memoryAccess === 'differentAccount'
+        ? 'Эта память принадлежит другому аккаунту. Войдите через исходный аккаунт ChatGPT.'
+        : account?.memoryAccess === 'managed' ? 'Память Codex работает только с личным планом ChatGPT. Заметки «Потока» доступны и с этим аккаунтом.'
+        : 'Для памяти нужен вход через ChatGPT.'}</Notice>}
+      <Switch label="Запоминать разговоры" hint="И вспоминать их в новых. Разговоры, где были данные извне, Codex не запоминает."
+        disabled={busy || !available} checked={remember} onChange={memoryEnabled => void change('memory', { memoryEnabled })} />
+      <Row label="Запас лимита" hint="Если лимита ChatGPT осталось меньше, Codex отложит запоминание.">
+        <Select aria-label="Запас лимита" disabled={busy || !remember} value={reserve}
+          onChange={next => void change('memory', { memoryMinRemaining: Number(next) })}>
+          {[...new Set([10, 20, 30, 40, 50, 75, reserve])].sort((a, b) => a - b).map(percent =>
+            <Option value={percent} key={percent}>{percent} %</Option>)}
+        </Select>
+      </Row>
+      {available && <Row label="Сохранённое" hint={<>Прочитать можно в разделе <a href="#/memory?kind=codex">Память</a>.</>}>
+        <div className="memory-actions">
+          <Button disabled={busy} onClick={() => act(async () => api.memory.openFolder({ generation: (await api.chat.state('main')).generation, place: 'chat' }))}>
+            <FolderOpen size={17} aria-hidden />Открыть папку</Button>
+          <Button disabled={busy} onClick={() => act(() => api.memory.codex.reset())}><Trash2 size={17} aria-hidden />Сбросить память Codex</Button>
+        </div>
+      </Row>}
+    </Rows>
+    <ProcessCodexMemory />
+    {generation !== undefined && <Notes key={generation} generation={generation} />}
+  </>
 }

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { launch } from './support/launch.mjs';
 import { copyStageOne } from './support/stage-one.mjs';
-import { until } from './support/workflow.mjs';
+import { saved, tile, until } from './support/workflow.mjs';
 import { choose } from './support/select.mjs';
 import { openTab } from './support/navigate.mjs';
 
@@ -51,17 +51,17 @@ async function prepareAccount(page, migrated) {
   if (!migrated) await press('Светлая');
   await page.locator('html[data-theme=' + (migrated ? 'dark' : 'light') + ']').waitFor();
   const groups = page.getByRole('navigation', { name: 'Группы настроек' }).getByRole('button');
-  assert.equal(await groups.count(), 15);
+  assert.equal(await groups.count(), 8);
   for (const group of await groups.all()) {
     await group.click();
     assert.equal(await group.getAttribute('aria-current'), 'true');
-    assert.ok((await page.locator('.preferences-form header small').textContent()).trim());
+    assert.equal(await page.locator('.preferences-form header h2').textContent(), (await group.textContent()).trim());
     assert.ok(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth + 1), await group.innerText());
   }
   await press('Codex и модели');
   await choose(page.getByRole('combobox', { name: 'Число слотов' }), '2');
   await until(page, async () => (await window.flow.engine.status()).slots === 2);
-  await page.getByRole('link', { name: 'Обзор', exact: true }).click();
+  await page.getByRole('link', { name: 'Чат', exact: true }).click();
   async function ask(prompt, answer) {
     await press(prompt);
     await press('Отправить сообщение');
@@ -147,14 +147,15 @@ for (const migrated of [false, true]) test('local acceptance on ' + (migrated ? 
     const link = name => page.getByRole('link', { name, exact: true });
     const plans = () => page.evaluate(() => window.flow.schedules.list());
     const request = async revision => {
-      await button('Протестировать').click();
-      await button('На согласование').waitFor({ timeout: 75_000 });
-      await page.getByText('Проверка пройдена · Версия ' + revision).waitFor();
-      for (const text of ['Событий — 3', 'Черновик для #billing', 'Отправлено — 0']) {
-        await page.getByText(text, { exact: true }).waitFor();
-      }
-      await button('На согласование').click();
-      await button('Опубликовать').waitFor();
+      await button('Проверить').click();
+      await button('Опубликовать').waitFor({ timeout: 75_000 });
+      const { draft, report } = await page.evaluate(async id => {
+        const { draft } = await window.flow.workflows.get(id);
+        return { draft, report: await window.flow.workflows.lastTest({ id, version: { revision: draft.revision, digest: draft.digest } }) };
+      }, id);
+      assert.deepEqual([draft.revision, report.events, report.channel, report.sent], [revision, 3, 'billing', 0]);
+      await button('Опубликовать').click();
+      await page.locator('.publication').getByText('#billing', { exact: true }).waitFor();
     };
     const publish = async () => {
       await button('Опубликовать').click();
@@ -175,15 +176,15 @@ for (const migrated of [false, true]) test('local acceptance on ' + (migrated ? 
     assert.equal(initial.revision, 1);
     assert.equal(initial.graph.trigger.kind, 'manual');
     await review.click();
-    await page.getByText(/Новый способ запуска · По будням в 09:00 · 0 9 \* \* 1-5 · Europe\/Moscow/).waitFor();
+    await page.getByText(/Новый способ запуска · По будням в 09:00 · Europe\/Moscow/).waitFor();
     assert.deepEqual(await plans(), []);
     await button('Принять правку').click();
-    await page.getByText('Предложение принято.').waitFor();
+    await page.getByText('Принято.', { exact: true }).waitFor();
     await link('К процессу').click();
-    await page.getByText(/Расписание · По будням в 09:00 · 0 9 \* \* 1-5 · Europe\/Moscow/).waitFor();
+    await tile(page, 'Запуск').getByText('По будням в 09:00').waitFor();
     await page.getByRole('heading', { name: 'Утренняя сводка', level: 1 }).waitFor();
     // At both breakpoints and a laptop size, no scrolling or zoom action
-    // should be required to see all three steps and their handles.
+    // should be required to see the start, all three blocks and their handles.
     const initialSize = page.viewportSize();
     for (const size of [initialSize, { width: 1280, height: 800 }, initialSize]) {
       await page.setViewportSize(size);
@@ -191,7 +192,7 @@ for (const migrated of [false, true]) test('local acceptance on ' + (migrated ? 
         const main = document.querySelector('main');
         const canvas = document.querySelector('.workflow-canvas');
         const tiles = document.querySelectorAll('.workflow-tile');
-        if (!main || !canvas || main.scrollWidth > main.clientWidth + 1 || main.scrollTop > 1 || tiles.length !== 3) return false;
+        if (!main || !canvas || main.scrollWidth > main.clientWidth + 1 || main.scrollTop > 1 || tiles.length !== 4) return false;
         const frame = canvas.getBoundingClientRect();
         const visible = main.getBoundingClientRect();
         return [...tiles].every(tile => {
@@ -206,10 +207,11 @@ for (const migrated of [false, true]) test('local acceptance on ' + (migrated ? 
       const { id, version, digest } = (await window.flow.inbox.publications()).find(item => item.status === 'pending');
       return { id, version, digest, decision: 'approve' };
     });
-    await link('Открыть схему').click();
+    await link('Открыть процесс').click();
+    await tile(page, 'Сводка Codex').click();
     await page.getByRole('textbox', { name: 'Инструкция' }).fill('Собери ночные ошибки в одну короткую сводку.');
-    await button('Сохранить').click();
-    await page.getByText(/billing-api · Версия 3/).waitFor();
+    await saved(page);
+    assert.equal((await read()).draft.revision, 3);
     const denied = await page.evaluate(async cmd => {
       const api = window.flow.inbox;
       await api.decidePublication(cmd).catch(() => {});
@@ -217,7 +219,7 @@ for (const migrated of [false, true]) test('local acceptance on ' + (migrated ? 
     }, stale);
     assert.equal(denied, 'expired');
     assert.equal((await read()).applied, null);
-    assert.equal(await button('На согласование').count(), 0);
+    assert.equal(await button('Опубликовать').count(), 0);
     await request(3);
     assert.deepEqual(await plans(), []);
     await publish();
@@ -231,12 +233,14 @@ for (const migrated of [false, true]) test('local acceptance on ' + (migrated ? 
     const runId = await verifyParallelWake(app, page, plan);
     await openTab(page, 'Процессы', 'Расписание');
     await link('Открыть схему · Версия 3').click();
-    await button('Версии').click();
-    await page.locator('.workflow-versions button').filter({ hasText: /Версия 1 ·/ }).click();
-    await page.getByText('Версия 1 → 3').waitFor();
-    await button('Восстановить в черновик').click();
-    await page.getByText(/billing-api · Версия 4/).waitFor();
-    const rollback = await read();
+    await page.getByRole('tab', { name: 'Версии' }).click();
+    await page.getByRole('option', { name: /^Версия 1/ }).click();
+    await page.getByText('Что с тех пор изменилось').waitFor();
+    await button('Вернуть эту версию').click();
+    const rollback = await until(page, async id => {
+      const record = await window.flow.workflows.get(id);
+      return record.draft?.revision === 4 && record;
+    }, id);
     assert.equal(rollback.draft.digest, initial.digest);
     assert.equal(rollback.applied.revision, 3);
     assert.equal((await plans())[0].version.revision, 3);

@@ -9,7 +9,8 @@ import { companyPackage } from './support/company-package.mjs';
 import { launch, launchCompany } from './support/launch.mjs';
 import { openTab } from './support/navigate.mjs';
 import { choose } from './support/select.mjs';
-import { until } from './support/workflow.mjs';
+import { proposeNote } from './support/memory.mjs';
+import { tile, until } from './support/workflow.mjs';
 
 // The rehearsal account has no Computer Use plugin. The test only publishes a
 // schedule in a temporary profile. No turn, company connection or real mailbox.
@@ -34,18 +35,22 @@ test('Apple Mail rehearsal uses n8n without opening Mail and schedules only afte
       const link = name => page.getByRole('link', { name, exact: true });
       const schedules = () => page.evaluate(() => window.flow.schedules.list());
       await link('Процессы').click();
-      await button('Добавить сводку почты').click();
-      await button('Протестировать').waitFor();
+      await button('Создать процесс').click();
+      await page.getByRole('button', { name: /Встроенная сводка почты/ }).click();
+      await button('Проверить').waitFor();
       assert.deepEqual(graphFiles(home).read(graph.id).graph, graph);
       await link('Все процессы').click();
       await link('Открыть схему «' + graph.name + '»').click();
-      await page.getByText(/Ежедневно в 09:00/).waitFor();
-      assert.equal(await button('Сохранить').count(), 0);
-      assert.equal(await button('На согласование').count(), 0);
-      assert.equal(await page.getByLabel('Инструкция').isEditable(), false);
-      await button('Протестировать').click();
-      await page.getByText(/Учебная сводка по вымышленному письму/).waitFor({ timeout: 75_000 });
-      await button('На согласование').click();
+      await tile(page, 'Запуск').getByText('Ежедневно в 09:00').waitFor();
+      assert.equal(await button('Опубликовать').count(), 0);
+      assert.equal(await button('Добавить блок').count(), 0);
+      await tile(page, graph.nodes[0].name).click();
+      await page.getByText(/Этот процесс встроенный/).waitFor();
+      assert.equal(await page.getByLabel('Инструкция').count(), 0);
+      await button('Проверить').click();
+      await page.getByText('Проверка пройдена.', { exact: false }).waitFor({ timeout: 75_000 });
+      await page.getByRole('region', { name: 'Ответ в проверке' }).getByText(/Проверка не открывала почту/).waitFor();
+      await button('Опубликовать').click();
       const card = page.getByRole('article', { name: 'Публикация · ' + graph.name });
       await card.getByText(/при ручном запуске.*видимый список.*Apple Mail.*Exchange/).waitFor();
       await card.getByText(/Модель получит тему и видимый фрагмент/).waitFor();
@@ -73,12 +78,13 @@ test('Apple Mail rehearsal uses n8n without opening Mail and schedules only afte
       // Changing the source saves only a new draft. The plan still uses the
       // reviewed Apple Mail revision and cannot inherit approval for okno.
       await link('Открыть схему · Версия ' + plan.version.revision).click();
+      await tile(page, graph.nodes[0].name).click();
       await button('Перейти на Exchange через okno').click();
       await button('Перейти на Apple Mail').waitFor();
-      await button('Протестировать').waitFor();
+      await button('Проверить').waitFor();
       assert.deepEqual(graphFiles(home).read(graph.id).graph, dailyMailGraph('okno'));
       assert.deepEqual(graphFiles(home).read(graph.id, false).graph, graph);
-      assert.equal(await button('На согласование').count(), 0);
+      assert.equal(await button('Опубликовать').count(), 0);
       await openTab(page, 'Процессы', 'Расписание');
       await page.getByText(/В Apple Mail выберите/).waitFor();
       assert.deepEqual((await schedules())[0].version, plan.version);
@@ -88,14 +94,15 @@ test('Apple Mail rehearsal uses n8n without opening Mail and schedules only afte
         if (error.code !== 'ENOENT') throw error;
         return '';
       });
-      assert.doesNotMatch(recorded, /"thread"|"prompt"|"failed"/);
+      // The check of Computer Use opens a thread of its own and says nothing in it (S8-08).
+      assert.doesNotMatch(recorded, /"prompt"|"failed"/);
     } finally {
       await app?.close();
       await rm(home, { recursive: true, force: true, maxRetries: 3 });
     }
   });
 
-test('a manually proposed mail summary is searchable in its workflow only after review and survives restart',
+test('a mail summary is searchable in its workflow only after review and survives restart',
   { timeout: 80_000 }, async () => {
     const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-mailnote-'));
     const scope = 'daily-mail-2026-12-14';
@@ -106,37 +113,38 @@ test('a manually proposed mail summary is searchable in its workflow only after 
       app = await launch(home);
       const page = await app.firstWindow();
       page.setDefaultTimeout(12_000);
-      await until(page, async () => (await window.flow.chat.state('main')).generation);
+      await until(page, async () => (await window.flow.chat.state('main')).route);
       await page.getByRole('link', { name: 'Память', exact: true }).click();
-      await page.locator('.memory-sections').getByText('Процессы').click();
       await page.getByLabel('Поиск в памяти').waitFor();
       return page;
     }
     try {
       let page = await openMemory();
-      await page.getByRole('button', { name: 'Добавить заметку' }).click();
-      await choose(page.getByLabel('Область заметки'), 'workflow');
-      await page.getByLabel('Идентификатор').fill(scope);
-      await page.getByLabel('Новая заметка').fill(note);
-      await page.getByRole('button', { name: 'Предложить во «Входящие»' }).click();
-      await page.getByText('Проверьте предложение во «Входящих».').waitFor();
+      await proposeNote(page, home, note, { kind: 'workflow', key: scope });
+      await page.reload();
       await page.getByLabel('Поиск в памяти').fill('PAY-123');
-      await page.getByText('Запись не найдена').waitFor();
+      await page.getByText('Среди заметок этого нет.').waitFor();
       await assert.rejects(readFile(file), { code: 'ENOENT' });
-      await page.getByRole('link', { name: 'Входящие', exact: true }).click();
+      // The cards wait on the same screen.
+      await page.getByText('Ждут решения · 1').waitFor();
+      await page.getByRole('button', { name: 'Показать', exact: true }).click();
       const card = page.getByRole('article', { name: 'Предложение памяти' });
       await card.getByText(note).waitFor();
-      await card.getByRole('button', { name: 'Принять заметку' }).click();
+      await card.getByRole('button', { name: 'Сохранить', exact: true }).click();
       await page.getByText('Заметка сохранена.').waitFor();
       assert.ok((await readFile(file, 'utf8')).includes(note));
       await app.close();
       app = undefined;
       page = await openMemory();
       await page.getByLabel('Поиск в памяти').fill('нетсовпадений');
-      await page.getByText('Запись не найдена').waitFor();
+      await page.getByText('Среди заметок этого нет.').waitFor();
       await page.getByLabel('Поиск в памяти').fill('2026-12-18 Летова PAY-123 пятниц');
-      await page.locator('.note-entry').getByText(note, { exact: true }).waitFor();
-      assert.equal(await page.locator('.note-entry').count(), 1);
+      const found = page.getByRole('article', { name: 'Процесс «Почта, неделя с 14.12.2026»' });
+      await found.getByText(note, { exact: true }).waitFor();
+      assert.equal(await found.count(), 1);
+      await found.getByRole('link', { name: 'Процесс «Почта, неделя с 14.12.2026»' }).click();
+      await page.getByRole('tab', { name: 'Процессы', selected: true }).waitFor();
+      await page.getByRole('option', { name: /Почта, неделя с 14\.12\.2026/, selected: true }).waitFor();
     } finally {
       await app?.close();
       await rm(home, { recursive: true, force: true, maxRetries: 3 });

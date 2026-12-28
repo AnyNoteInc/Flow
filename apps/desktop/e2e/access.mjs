@@ -17,6 +17,11 @@ test('the settings matrix applies tool, project, source and watch restrictions a
   const select = (name, option) => choose(page.getByRole('combobox', { name, exact: true }), option);
   const toggle = name => page.getByRole('switch', { name, exact: true }).click();
   const controls = () => page.evaluate(() => window.flow.settings.access());
+  // S8-05: the project and the sources have no switches on screen, the core still obeys them.
+  const edit = change => page.evaluate(async change => {
+    const { settings } = window.flow;
+    return settings.editAccess({ ...change, epoch: (await settings.access()).epoch });
+  }, change);
   const sample = () => page.evaluate(() => window.flow.connectors.sample({ source: 'jira', action: 'done' }));
   async function open() {
     app = await launch(home);
@@ -28,19 +33,22 @@ test('the settings matrix applies tool, project, source and watch restrictions a
   try {
     await open();
     const { epoch, tools } = await controls();
-    // 44 internal tools, among them five reads of Grafana, Elasticsearch and Jaeger (S6-12) and eleven of the
-    // built-in browser (S7-08), for five roles.
+    // 44 internal tools, among them eleven of the built-in browser (S7-08), five of the notes (S8-09) and the check of an
+    // observation (S8-10), for five roles.
     assert.equal(tools.length, 220);
     assert.equal(tools.find(row => row.name === 'browser_read' && row.role === 'chat').effective, 'allow');
     assert.equal(tools.find(row => row.name === 'browser_submit' && row.role === 'developer').effective, 'deny');
-    assert.equal(tools.find(row => row.name === 'trace_get' && row.role === 'assistant').effective, 'deny');
-    assert.equal(tools.find(row => row.name === 'memory_search' && row.role === 'chat').effective, 'deny');
+    assert.equal(tools.find(row => row.name === 'browser_read' && row.role === 'analyst').effective, 'allow');
+    assert.equal(tools.find(row => row.name === 'memory_search' && row.role === 'chat').effective, 'allow');
+    assert.equal(tools.find(row => row.name === 'memory_save' && row.role === 'chat').effective, 'ask');
+    assert.equal(tools.find(row => row.name === 'memory_save' && row.role === 'reviewer').effective, 'deny');
     assert.equal(tools.find(row => row.name === 'memory_propose' && row.role === 'reviewer').effective, 'ask');
     assert.equal(tools.find(row => row.name === 'workflow_create' && row.role === 'developer').effective, 'deny');
     const forbidden = { epoch, kind: 'tool', name: 'workflow_publish', role: 'chat', policy: 'allow' };
     await assert.rejects(page.evaluate(raw => window.flow.settings.editAccess(raw), forbidden));
-    await click('MCP-серверы');
-    await select('watch_create', 'deny');
+    await click('Права и безопасность');
+    await page.locator('.access-rights summary').filter({ hasText: 'Наблюдения' }).click();
+    await select('Создавать наблюдения', 'deny');
     await until(page, async () => (await window.flow.settings.access()).tools
       .some(row => row.role === 'chat' && row.name === 'watch_create' && row.effective === 'deny'));
     await assert.rejects(page.evaluate(epoch => window.flow.settings.editAccess({ epoch, kind: 'repo', enabled: false }), epoch));
@@ -48,9 +56,7 @@ test('the settings matrix applies tool, project, source and watch restrictions a
     const exported = await readFile(join(home, exportPath), 'utf8');
     assert.match(exported, /watch_create/);
     assert.doesNotMatch(exported, /workflow_publish|allow|password/);
-    await click('Репозитории');
-    await toggle('billing-api');
-    await until(page, async () => !(await window.flow.settings.access()).repo);
+    assert.equal((await edit({ kind: 'repo', enabled: false })).repo, false);
     await assert.rejects(page.evaluate(async () => {
       const { chat } = window.flow;
       const { threadId, generation } = await chat.state('main');
@@ -59,23 +65,21 @@ test('the settings matrix applies tool, project, source and watch restrictions a
     await click('Computer use');
     await toggle('Окно тестового магазина');
     await until(page, async () => !(await window.flow.settings.access()).application);
-    await click('Подключения');
-    await select('Интервал Jira', '3');
-    await toggle('Ссылка на секрет');
-    await until(page, async () => (await window.flow.settings.access()).connections
-      .some(source => source.source === 'jira' && source.useReference && source.minutes === 3));
-    await toggle('Опрос Jira');
-    await until(page, async () => (await window.flow.settings.access()).connections.some(source => source.source === 'jira' && !source.enabled));
+    const jira = { source: 'jira', enabled: true, minutes: 3, useReference: true };
+    const polled = async connection => (await edit({ kind: 'source', connection })).connections.find(row => row.source === 'jira');
+    assert.deepEqual(await polled(jira).then(({ useReference, minutes }) => [useReference, minutes]), [true, 3]);
+    assert.equal((await polled({ ...jira, enabled: false })).enabled, false);
     await assert.rejects(sample());
-    await toggle('Опрос Jira');
+    await polled(jira);
     await until(page, async () => (await window.flow.settings.access()).connections.some(source => source.source === 'jira' && source.online));
     await click('Наблюдения');
-    await select('Интервал наблюдений', '5');
+    await select('Проверок через Codex в день', '25');
     await select('Лимит наблюдений', '1');
     await select('Срок по умолчанию', '3');
-    await select('Куда уведомлять', 'inbox');
-    await toggle('Проверка смысла ответа');
+    await toggle('Условия своими словами');
     await until(page, async () => !(await window.flow.settings.get('watches')).watchLimits.semantic);
+    // One switch turns every notification off; the card still comes.
+    await page.evaluate(() => window.flow.settings.set('general', { notifications: false }));
     const session = await page.evaluate(async () => ({ generation: (await window.flow.chat.state('main')).generation }));
     const input = { source: 'jira', project: 'billing', target: 'PAY-241', action: { kind: 'notify' }, onExpiry: 'notify',
       repeat: false, condition: { event: 'issue.status', value: 'Done' } };
@@ -85,11 +89,11 @@ test('the settings matrix applies tool, project, source and watch restrictions a
     assert.equal(Date.parse(watch.expiresAt) - Date.parse(watch.createdAt), 3 * 86400_000);
     await assert.rejects(create(input));
     await click('Права и безопасность');
-    await toggle('jira.invalid');
+    await toggle('Jira');
     await until(page, async () => (await window.flow.settings.access()).connections.some(source => source.source === 'jira' && !source.permitted));
     await assert.rejects(sample());
     assert.equal((await page.evaluate(s => window.flow.watches.list(s), session))[0].error, 'denied');
-    await toggle('jira.invalid');
+    await toggle('Jira');
     await until(page, async () => (await window.flow.settings.access()).connections.some(source => source.source === 'jira' && source.online));
     await sample();
     assert.equal((await page.evaluate(s => window.flow.watches.hits(s), session))[0].watchId, watch.id);
@@ -99,7 +103,7 @@ test('the settings matrix applies tool, project, source and watch restrictions a
     await open();
     const current = await controls();
     assert.ok(!current.application && !current.repo);
-    assert.equal(current.connections.find(source => source.source === 'jira').effectiveMinutes, 5);
+    assert.equal(current.connections.find(source => source.source === 'jira').effectiveMinutes, 3);
     assert.equal(current.tools.find(row => row.role === 'chat' && row.name === 'watch_create').effective, 'deny');
     await page.evaluate(async () => {
       const { chat } = window.flow;

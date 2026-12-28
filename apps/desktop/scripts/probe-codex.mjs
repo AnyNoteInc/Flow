@@ -6,7 +6,8 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { codeEnvironment, codeFiles, codeProfile, createConfigService, prepareCodex } from '@flow/config';
+import { deniedApps } from '@flow/shared';
+import { codeEnvironment, codeFiles, codeProfile, createConfigService, prepareCodex, prepareCodexRuns } from '@flow/config';
 import { openThread, RpcClient, stdioTransport } from '../../../packages/codex-client/dist/index.js';
 import { startGateway } from '../../mcp-gateway/dist/server.js';
 
@@ -32,8 +33,7 @@ try {
     assert.ok(!toml.includes(gateway.endpoint.token));
     assert.match(toml, smoke ? /cli_auth_credentials_store = "ephemeral"/ : /cli_auth_credentials_store = "keyring"/);
     await writeFile(file, toml.replace('cli_auth_credentials_store = "keyring"', 'cli_auth_credentials_store = "ephemeral"'));
-    const rpc = new RpcClient(stdioTransport({ ...paths, binary, disablePlugins: smoke,
-      gatewayToken: smoke ? undefined : gateway.endpoint.token,
+    const rpc = new RpcClient(stdioTransport({ ...paths, binary, gatewayToken: smoke ? undefined : gateway.endpoint.token,
     }), () => {}, () => {});
     try {
       const hello = await rpc.initialize();
@@ -76,6 +76,35 @@ try {
     } finally {
       await rpc.close();
     }
+  }
+  // S7-13: the pinned Codex takes the deny of Flow's own app under --strict-config and reads it back, in both CODEX_HOMEs.
+  // No sign-in or desktop is involved.
+  const own = ['com.github.Electron'];
+  // Flow's own ids are always denied as well (deniedApps), whatever id the build reads.
+  const deny = Object.fromEntries(deniedApps(own).map(id => [id, 'deny']));
+  const paths = prepareCodex(home, { sources: config, gatewayPort: gateway.endpoint.port, ownApps: own });
+  const runs = prepareCodexRuns(home, { sources: config, gatewayPort: gateway.endpoint.port, ownApps: own });
+  for (const folder of [paths.home, runs.home]) {
+    const file = join(folder, 'config.toml');
+    await writeFile(file, (await readFile(file, 'utf8')).replace('cli_auth_credentials_store = "keyring"', 'cli_auth_credentials_store = "ephemeral"'));
+    const transport = stdioTransport({ ...paths, home: folder, binary });
+    const replies = new Map();
+    transport.start(message => {
+      if (message && typeof message.id === 'number') replies.get(message.id)?.(message);
+    }, () => {});
+    const raw = (id, method, params) => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(method + ' timed out')), 20_000);
+      replies.set(id, message => { clearTimeout(timer); resolve(message); });
+      transport.send({ id, method, params });
+    });
+    try {
+      await raw(1, 'initialize', { clientInfo: { name: 'flow', title: 'Поток', version: '0.1.0' }, capabilities: { experimentalApi: true } });
+      transport.send({ method: 'initialized' });
+      const read = await raw(2, 'config/read', { cwd: paths.cwd });
+      assert.equal(read.error, undefined, JSON.stringify(read.error));
+      assert.deepEqual(read.result.config.computer_use?.macos?.bundle_ids, deny);
+      console.log('Codex ' + version + ' · ' + (folder === paths.home ? 'chat' : 'process') + ' profile denies computer use the running build');
+    } finally { await transport.close(); }
   }
 } finally {
   await Promise.allSettled([gateway?.close(), config?.close()]);

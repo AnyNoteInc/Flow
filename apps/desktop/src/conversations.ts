@@ -19,10 +19,6 @@ export interface ChatServices {
   repo: () => boolean;
   /** Without this only the training routes are available. */
   kinds?: readonly ChatRoute['kind'][];
-  /** Read once at the first personal turn, after checking the current account. */
-  personalMcp?: (owner: string) => boolean;
-  /** Names a live chat with tools may use: connections, their projects and repositories, as JSON. */
-  facts?: () => string | undefined;
   disconnect: () => void;
   /** Where runs keep their working copies, and what a run is called; a run Flow does not know has no changes to show. */
   workspace?: () => WorkspaceLocation;
@@ -43,13 +39,11 @@ interface ChatPorts {
   ready: () => boolean;
   /** A thread of a removed session is still there; the next start tries again. */
   failed: () => void;
-  /** A personal chat with external tools. Once reopened it goes on without memory: Codex must not learn from their results. */
-  external?: () => boolean;
   /** The chat now writes to another saved session (S7-06: its terminals end). */
   switched?: () => void;
 }
 export function chatRoutes(home: string, chat: ChatState, services: ChatServices | undefined,
-  owner: () => string | undefined, { begin, forget, containsSecret, redact, ready, failed, external, switched }: ChatPorts) {
+  owner: () => string | undefined, { begin, forget, containsSecret, redact, ready, failed, switched }: ChatPorts) {
   let conversation: string = randomUUID();
   // The Codex thread this session continues once the host no longer holds it.
   let thread: string | undefined;
@@ -73,9 +67,12 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
     const found = services?.branchRoute?.(route.branch);
     return !!found && found.name === route.name && found.repository === route.repository;
   }
+  /** S8-07: sessions about processes, observations and MCP servers go on in the one chat, which has all of these tools. */
+  const current = (route: ChatRoute): ChatRoute =>
+    services?.kinds && !services.kinds.includes(route.kind) && ['design', 'watch', 'mcp'].includes(route.kind) ? { kind: 'personal' } : route;
   /** The route a new session starts with: the last one, unless it named a branch that is gone. */
   function remembered(user: string) {
-    const route = services!.history.route(user);
+    const route = current(services!.history.route(user));
     return route.kind === 'branch' && !sameBranch(route) ? services!.history.bind(user, { kind: 'personal' }) : route;
   }
   function requireTarget(route: ChatRoute) {
@@ -87,9 +84,7 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
   }
   function show(id: string, title?: string) {
     chat.session = conversation = id;
-    // The browser is switched on for one session only (S7-08).
-    delete chat.browser;
-    delete chat.mcp;
+    delete chat.external;
     if (title === undefined) delete chat.title;
     else chat.title = title;
     switched?.();
@@ -112,7 +107,7 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
     if (services && user && chat.route && chat.messages.length)
       chat.title = services.history.store(user, conversation, chat.route, chat.messages, settings()).title;
   }
-  const settings = () => ({ memory: chat.memoryEnabled && !external?.(), model: chat.model, context: chat.context });
+  const settings = () => ({ memory: chat.memoryEnabled, external: !!chat.external, model: chat.model, context: chat.context });
   /** The model of the next message. The caller has checked it against the list of Codex. */
   function choose(model: SessionModel) {
     const previous = chat.model;
@@ -189,7 +184,8 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
   }
   function openable(id: string) {
     const { history, user } = context(chat);
-    const past = history.archive(user, id);
+    const saved = history.archive(user, id);
+    const past = { ...saved, route: current(saved.route) };
     if (services?.kinds && !services.kinds.includes(past.route.kind) || !readable(past.route) ||
         past.messages.some(message => !readable(past.route, message.commit))) throw new Error('Session unavailable');
     return past;
@@ -239,7 +235,8 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
     },
     'chat.history': input => {
       const { history, user } = context(input);
-      return history.list(user, { query: input.query, archived: input.archived }).filter(item => readable(item.route));
+      return history.list(user, { query: input.query, archived: input.archived }).filter(item => readable(item.route))
+        .map(item => ({ ...item, route: current(item.route) }));
     },
     'chat.open': async input => {
       const { user } = context(input);
@@ -250,10 +247,11 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
         openable(input.id);
       }, () => {
         const past = openable(input.id);
-        const { memory, thread: last, model, context: usage } = services!.history.continuation(user, input.id);
+        const { memory, external, thread: last, model, context: usage } = services!.history.continuation(user, input.id);
         chat.route = past.route;
         show(input.id, past.title);
         thread = last;
+        if (external) chat.external = true;
         if (model) chat.model = model;
         if (usage) chat.context = usage;
         return { messages: past.messages, memory };

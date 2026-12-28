@@ -29,7 +29,7 @@ it('lays the folder out as a tree: only what is open, children in name order, ne
 })
 
 it('keeps a folder chosen when it or its chosen node goes missing, so that it can still be managed', () => {
-  const pick = (n: number) => ({ kind: 'node' as const, folder: folder.id, node: id(n) })
+  const pick = (n: number) => ({ folder: folder.id, node: id(n) })
   expect(chosen([folder], pick(3))).toMatchObject({ row: key(3), node: { name: 'pay-api' } })
   // The node is gone after a new walk: its folder is chosen.
   expect(chosen([folder], pick(9))).toMatchObject({ row: key(1), node: { name: 'code' } })
@@ -37,8 +37,14 @@ it('keeps a folder chosen when it or its chosen node goes missing, so that it ca
   const missing: LocalFolder = { ...folder, state: 'missing', nodes: [] }
   expect(chosen([missing], pick(3))).toEqual({ row: folder.id + ':root', folder: missing, node: undefined })
   expect(rows([missing], new Set()).map(row => row.id)).toEqual([folder.id + ':root'])
-  expect(chosen([folder], { kind: 'node', folder: folder.id, node: '' }).row).toBe(key(1))
-  expect(chosen([], pick(3))).toEqual({ row: 'registry' })
+  expect(chosen([folder], { folder: folder.id, node: '' })?.row).toBe(key(1))
+})
+
+it('starts with the first folder, goes back to it after a chosen folder left the list, and has nothing to show without folders', () => {
+  expect(chosen([folder], undefined)).toMatchObject({ row: key(1), folder: { name: 'code' }, node: { name: 'code' } })
+  // The root of every folder has the same id.
+  expect(chosen([folder], { folder: '22222222-2222-4222-8222-222222222222', node: id(1) })).toMatchObject({ row: key(1) })
+  expect(chosen([], { folder: folder.id, node: id(3) })).toBeUndefined()
 })
 
 it('offers to point at a missing folder again and says what stays and what is closed anew', () => {
@@ -47,9 +53,9 @@ it('offers to point at a missing folder again and says what stays and what is cl
   const html = renderToStaticMarkup(<MissingFolder folder={missing} care={care} />)
   expect(html).toContain('Указать папку заново')
   expect(html).toContain('неотправленные коммиты сохранятся')
-  expect(html).toContain('Код не покидает периметр')
+  expect(html).toContain('Доступ Codex к коду её репозиториев закроется')
   expect(html).not.toContain('добавьте снова')
   expect(renderToStaticMarkup(<MissingFolder folder={missing} care={{ ...care, busy: true }} />).match(/disabled=""/g)).toHaveLength(3)
-  expect(confirmedNotice(folder)).toMatch(/^Папка снова узнана.*«Код не покидает периметр» включён/)
-  expect(confirmedNotice(missing)).toMatch(/пока не отвечает.*«Код не покидает периметр» включён/)
+  expect(confirmedNotice(folder)).toMatch(/^Папка снова узнана.*Codex больше не видит код/)
+  expect(confirmedNotice(missing)).toMatch(/пока не отвечает.*Codex больше не видит код/)
 })

@@ -48,23 +48,25 @@ export const localFolderConfirmed = localFolders.extend({
 export const localFolderRef = memorySession.extend({ folder: localFolderId });
 export const localNodeRef = localFolderRef.extend({ node: localNodeId });
 
-export const repositoryLanguage = z.strictObject({ name: z.string().min(1).max(40), share: z.number().min(0).max(1) });
 /** SHA-1, or SHA-256 for a repository made with `--object-format=sha256`. */
 export const localCommitId = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
 export const localCommit = z.strictObject({
   id: localCommitId, subject: z.string().max(300), author: z.string().max(200), date: z.iso.datetime({ offset: true }),
 });
+/** How many commits one branch has that the other does not. */
+export const branchDistance = z.strictObject({ ahead: z.int().nonnegative(), behind: z.int().nonnegative() });
 export const localRepository = z.discriminatedUnion('state', [
   z.strictObject({
     state: z.literal('ready'), name, place,
     /** null: HEAD is not on a branch. */
     branch: z.string().min(1).max(255).nullable(),
+    /** S8-12: the branch of a remote the current one follows, as of the last `git fetch`; track is null when it was not counted. */
+    upstream: z.strictObject({ name: z.string().min(1).max(255), gone: z.boolean(), track: branchDistance.nullable() }).nullable(),
     /** null: no commit yet. */
     head: localCommit.nullable(),
     changes: z.strictObject({ files: z.array(changedFile).max(500), truncated: z.boolean() }),
     /** The address of `origin` (or of the first remote) without a user name or password. */
     remote: z.string().min(1).max(512).nullable(),
-    languages: z.array(repositoryLanguage).max(5),
   }),
   /** missing: gone from the folder; git: git could not read it; foreign: its Git data is outside the picked folder. */
   z.strictObject({ state: z.literal('unavailable'), name, reason: z.enum(['missing', 'git', 'foreign']) }),
@@ -76,4 +78,3 @@ export type LocalFolderAdded = z.infer<typeof localFolderAdded>;
 export type LocalFolderConfirmed = z.infer<typeof localFolderConfirmed>;
 export type FolderRefusal = z.infer<typeof folderRefusal>;
 export type LocalRepository = z.infer<typeof localRepository>;
-export type RepositoryLanguage = z.infer<typeof repositoryLanguage>;

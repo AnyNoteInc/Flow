@@ -11,8 +11,6 @@ import EyeSvg from '@material-symbols/svg-400/rounded/visibility.svg?raw'
 import EyeFillSvg from '@material-symbols/svg-400/rounded/visibility-fill.svg?raw'
 import GitBranchSvg from '@material-symbols/svg-400/rounded/fork_right.svg?raw'
 import GitBranchFillSvg from '@material-symbols/svg-400/rounded/fork_right-fill.svg?raw'
-import HouseSvg from '@material-symbols/svg-400/rounded/home.svg?raw'
-import HouseFillSvg from '@material-symbols/svg-400/rounded/home-fill.svg?raw'
 import InboxSvg from '@material-symbols/svg-400/rounded/inbox.svg?raw'
 import InboxFillSvg from '@material-symbols/svg-400/rounded/inbox-fill.svg?raw'
 import TuneSvg from '@material-symbols/svg-400/rounded/tune.svg?raw'
@@ -42,7 +40,6 @@ import ExternalLinkSvg from '@material-symbols/svg-400/rounded/open_in_new.svg?r
 import SquareSvg from '@material-symbols/svg-400/rounded/stop.svg?raw'
 import SquarePenSvg from '@material-symbols/svg-400/rounded/edit_square.svg?raw'
 import AccessibilitySvg from '@material-symbols/svg-400/rounded/accessibility_new.svg?raw'
-import ArrowUpRightSvg from '@material-symbols/svg-400/rounded/north_east.svg?raw'
 import CircleDashedSvg from '@material-symbols/svg-400/rounded/radio_button_unchecked.svg?raw'
 import DownloadSvg from '@material-symbols/svg-400/rounded/download.svg?raw'
 import MonitorSvg from '@material-symbols/svg-400/rounded/desktop_windows.svg?raw'
@@ -54,11 +51,19 @@ import ClockSvg from '@material-symbols/svg-400/rounded/schedule.svg?raw'
 import FolderOpenSvg from '@material-symbols/svg-400/rounded/folder_open.svg?raw'
 import FolderSvg from '@material-symbols/svg-400/rounded/folder.svg?raw'
 import FileSvg from '@material-symbols/svg-400/rounded/draft.svg?raw'
+import LinkSvg from '@material-symbols/svg-400/rounded/link.svg?raw'
+import CodeSvg from '@material-symbols/svg-400/rounded/code.svg?raw'
+import HistorySvg from '@material-symbols/svg-400/rounded/history.svg?raw'
+import TerminalSvg from '@material-symbols/svg-400/rounded/terminal.svg?raw'
+import NewFileSvg from '@material-symbols/svg-400/rounded/note_add.svg?raw'
+import PlaySvg from '@material-symbols/svg-400/rounded/play_arrow.svg?raw'
 import CommitSvg from '@material-symbols/svg-400/rounded/commit.svg?raw'
 import UploadSvg from '@material-symbols/svg-400/rounded/upload.svg?raw'
 import SaveSvg from '@material-symbols/svg-400/rounded/save.svg?raw'
 import ChevronRightSvg from '@material-symbols/svg-400/rounded/chevron_right.svg?raw'
 import CheckSvg from '@material-symbols/svg-400/rounded/check.svg?raw'
+import CopySvg from '@material-symbols/svg-400/rounded/content_copy.svg?raw'
+import ZoomInSvg from '@material-symbols/svg-400/rounded/zoom_in.svg?raw'
 import DatabaseSvg from '@material-symbols/svg-400/rounded/database.svg?raw'
 import LaptopSvg from '@material-symbols/svg-400/rounded/computer.svg?raw'
 import MoonSvg from '@material-symbols/svg-400/rounded/dark_mode.svg?raw'
@@ -81,6 +86,10 @@ import TerminalAddSvg from '@material-symbols/svg-400/rounded/terminal_add.svg?r
 import ArrowBackSvg from '@material-symbols/svg-400/rounded/arrow_back.svg?raw'
 import ArrowForwardSvg from '@material-symbols/svg-400/rounded/arrow_forward.svg?raw'
 import AddSvg from '@material-symbols/svg-400/rounded/add.svg?raw'
+import UndoSvg from '@material-symbols/svg-400/rounded/undo.svg?raw'
+import RedoSvg from '@material-symbols/svg-400/rounded/redo.svg?raw'
+import MailSvg from '@material-symbols/svg-400/rounded/mail.svg?raw'
+import FlagSvg from '@material-symbols/svg-400/rounded/flag.svg?raw'
 import PanelOpenSvg from '@material-symbols/svg-400/rounded/left_panel_open.svg?raw'
 
 type SymbolProps = ComponentProps<'svg'> & { size?: number; filled?: boolean }
@@ -108,7 +117,6 @@ export const CalendarDays = symbol(CalendarDaysSvg, CalendarDaysFillSvg)
 export const Compass = symbol(CompassSvg, CompassFillSvg)
 export const Eye = symbol(EyeSvg, EyeFillSvg)
 export const GitBranch = symbol(GitBranchSvg, GitBranchFillSvg)
-export const House = symbol(HouseSvg, HouseFillSvg)
 export const Inbox = symbol(InboxSvg, InboxFillSvg)
 export const Logs = symbol(LogsSvg, LogsFillSvg)
 export const Tune = symbol(TuneSvg)
@@ -121,6 +129,8 @@ export const Spline = symbol(SplineSvg, SplineFillSvg)
 export const RefreshCw = symbol(RefreshCwSvg)
 export const Search = symbol(SearchSvg)
 export const X = symbol(XSvg)
+export const Copy = symbol(CopySvg)
+export const ZoomIn = symbol(ZoomInSvg)
 export const ArrowDropDown = symbol(ArrowDropDownSvg)
 export const ArrowUp = symbol(ArrowUpSvg)
 export const Bot = symbol(BotSvg)
@@ -130,7 +140,6 @@ export const ExternalLink = symbol(ExternalLinkSvg)
 export const Square = symbol(SquareSvg)
 export const SquarePen = symbol(SquarePenSvg)
 export const Accessibility = symbol(AccessibilitySvg)
-export const ArrowUpRight = symbol(ArrowUpRightSvg)
 export const CircleDashed = symbol(CircleDashedSvg)
 export const Download = symbol(DownloadSvg)
 export const Monitor = symbol(MonitorSvg)
@@ -142,6 +151,12 @@ export const Clock = symbol(ClockSvg)
 export const FolderOpen = symbol(FolderOpenSvg)
 export const Folder = symbol(FolderSvg)
 export const File = symbol(FileSvg)
+export const Link = symbol(LinkSvg)
+export const Code = symbol(CodeSvg)
+export const History = symbol(HistorySvg)
+export const Terminal = symbol(TerminalSvg)
+export const NewFile = symbol(NewFileSvg)
+export const Play = symbol(PlaySvg)
 export const Commit = symbol(CommitSvg)
 export const Upload = symbol(UploadSvg)
 export const Save = symbol(SaveSvg)
@@ -170,4 +185,8 @@ export const TerminalAdd = symbol(TerminalAddSvg)
 export const ArrowBack = symbol(ArrowBackSvg)
 export const ArrowForward = symbol(ArrowForwardSvg)
 export const Add = symbol(AddSvg)
+export const Undo = symbol(UndoSvg)
+export const Redo = symbol(RedoSvg)
+export const Mail = symbol(MailSvg)
+export const Flag = symbol(FlagSvg)
 export { CheckCircle2 as CircleCheck, CircleAlert as AlertCircle }

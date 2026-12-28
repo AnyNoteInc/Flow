@@ -1,3 +1,4 @@
+import { createRedactor } from '@flow/logging';
 import { describe, expect, it, vi } from 'vitest';
 import type { RunCardKind, RunCardOutcome } from './browser-tools';
 import { browserSteps, type BrowserStepOptions } from './browser-step';
@@ -40,7 +41,10 @@ function world(phase = 'open') {
         return row;
       },
       stranded: () => [...rows.values()].filter(row => row.phase !== 'done'),
-      done: (id: string) => { rows.get(id)!.phase = 'done'; },
+      done: (id: string) => { rows.get(id)!.phase = 'done'; rows.get(id)!.resumeCipher = new Uint8Array(); },
+      finishRun: vi.fn((id: string) => {
+        for (const row of rows.values()) if (row.runId === id) { row.phase = 'done'; row.resumeCipher = new Uint8Array(); }
+      }),
     },
   };
   const queue = { resume: vi.fn((_id: string, apply: () => void) => apply()), cancel: vi.fn(), fail: vi.fn(), recovering: () => false };
@@ -59,14 +63,15 @@ function world(phase = 'open') {
       return value;
     },
   };
+  const redactor = createRedactor();
   const make = (agent: BrowserStepOptions['agent']) => browserSteps({
-    db: db as never, queue: () => queue as never, tools: tools as never, agent, vault: vault as never,
+    db: db as never, queue: () => queue as never, tools: tools as never, agent, vault: vault as never, redactor,
     restoreTokens: vi.fn(async () => {}), log: () => {},
   });
   const context = { run, request: { nodeId: 'site', executionId: '41',
     resumeUrl: 'http://127.0.0.1:4200/webhook-waiting/41?signature=' + token }, signal: new AbortController().signal, previous: [] };
   const answer = { threadId: '33333333-3333-4333-8333-333333333333', model: 'gpt-5.5', report: 'Сводка записана.' };
-  return { db, queue, tools, pending, make, context, answer, rows };
+  return { redactor, db, queue, tools, pending, make, context, answer, rows };
 }
 const settle = () => new Promise(resolve => setTimeout(resolve, 50));
 
@@ -84,6 +89,17 @@ describe('browser step', () => {
     await settle();
     expect(w.queue.cancel).toHaveBeenCalledWith(runId);
     expect(w.queue.resume).not.toHaveBeenCalled();
+  });
+
+  it('keeps the whole report without a password the vault knows (S8-11)', async () => {
+    const w = world(), report = 'На странице открыт доступ весна-река-42. ' + 'Прочитана заявка. '.repeat(60).trim();
+    w.redactor.protect('весна-река-42');
+    await w.make(async () => ({ ...w.answer, report })).start(w.context as never);
+    await settle();
+    const [, meta] = w.db.runs.resume.mock.calls[0]!;
+    expect(meta.output).toHaveLength(report.length - 'весна-река-42'.length + '[скрыто]'.length);
+    expect(meta.output).not.toContain('весна-река');
+    expect(meta.summary).toBe(meta.output.slice(0, 500));
   });
 
   it.each<[RunCardOutcome, 'cancel' | 'fail']>([['expire', 'cancel'], ['unknown', 'fail']])(
@@ -138,6 +154,47 @@ describe('browser step', () => {
     await settle();
     expect(again).not.toHaveBeenCalled();
     expect(w.queue.resume).not.toHaveBeenCalled();
+  });
+
+  it('erases the sealed resume address of a step that ends without success', async () => {
+    // The person rejected a card: the run is cancelled and ends.
+    const rejected = world();
+    const steps = rejected.make(() => new Promise(() => {}));
+    await steps.start(rejected.context as never);
+    await settle();
+    expect(rejected.rows.get(stepId)!.resumeCipher.length).toBeGreaterThan(0);
+    steps.ended(rejected.db.runs.get() as never);
+    expect(rejected.rows.get(stepId)).toMatchObject({ phase: 'done', resumeCipher: new Uint8Array() });
+
+    // The step failed, and so did its run.
+    const failed = world();
+    const status = vi.spyOn(failed.db.runs, 'get');
+    const broken = failed.make(async () => { status.mockReturnValue({ ...failed.db.runs.get(), status: 'failed' }); throw new Error('Unknown submit'); });
+    await broken.start(failed.context as never);
+    await settle();
+    expect(failed.queue.fail).not.toHaveBeenCalled();
+    expect(failed.rows.get(stepId)).toMatchObject({ phase: 'done', resumeCipher: new Uint8Array() });
+
+    // A restart while the form was going: the step gives up and its address goes with it.
+    const sending = world();
+    const flying = sending.make(() => new Promise(() => {}));
+    await flying.start(sending.context as never);
+    await settle();
+    flying.sending(runId, 'submit');
+    flying.close();
+    expect(sending.rows.get(stepId)!.resumeCipher.length).toBeGreaterThan(0);
+    expect(await sending.make(async () => sending.answer).reopen(sending.db.runs.get() as never, 4300)).toBeUndefined();
+    expect(sending.rows.get(stepId)).toMatchObject({ phase: 'done', resumeCipher: new Uint8Array() });
+
+    // Three restarts are enough.
+    const tired = world();
+    const again = tired.make(() => new Promise(() => {}));
+    await again.start(tired.context as never);
+    await settle();
+    again.close();
+    tired.rows.get(stepId)!.attempts = 3;
+    expect(await tired.make(async () => tired.answer).reopen(tired.db.runs.get() as never, 4300)).toBeUndefined();
+    expect(tired.rows.get(stepId)).toMatchObject({ phase: 'done', resumeCipher: new Uint8Array() });
   });
 
   it('prepares the form again after a restart when the page had answered that it did not go', async () => {

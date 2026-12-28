@@ -3,14 +3,15 @@ import { existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { TextDecoder } from 'node:util';
-import { maxTerminals, terminalOutput, type ChatState, type EventChannel, type FlowEvents, type HostMessage, type TerminalInfo,
-  type TerminalSize, type TerminalStart } from '@flow/shared';
+import { maxTerminals, terminalOutput, type BranchTerminal, type ChatState, type CommandKind, type EventChannel, type FlowEvents, type HostMessage,
+  type RepositoryCommands, type TerminalInfo, type TerminalSize, type TerminalStart } from '@flow/shared';
 import type { AgentCommand } from './agent-memory';
 import type { Handlers } from './gateway';
 
 type Identity = Pick<ChatState, 'threadId' | 'generation'>;
 type Open = Identity & Pick<ChatState, 'session'>;
 type Copy = { id: string; title: string; copy: { path: string; dir: string } };
+type BranchPlace = { title: string; copy: Copy['copy']; commands: RepositoryCommands };
 export interface TerminalOptions {
   invoke: (command: AgentCommand, timeoutMs?: number) => Promise<HostMessage>;
   /** The working copies of the open session, as `chat.changes` lists them; it throws for another session. */
@@ -18,10 +19,16 @@ export interface TerminalOptions {
   /** The chat as it is now: its thread, generation and the saved session it writes to. */
   chat: () => Open;
   publish: <E extends EventChannel>(channel: E, data: FlowEvents[E]) => void;
-  /** The shell and its environment. */
-  profile: () => Pick<TerminalStart, 'command' | 'env'>;
+  /** The shell and its environment; `run`: a command it carries out and ends with. */
+  profile: (run?: string) => Pick<TerminalStart, 'command' | 'env'>;
+  /** Who is signed in now: of this generation, or whatever chat is open. */
+  user: (generation?: number) => string | undefined;
+  /** The working copy of a branch of the person's repository and its saved commands (S8-12). */
+  branch: (input: { folder: string; branch: string }) => Promise<BranchPlace | undefined>;
 }
-type Terminal = TerminalInfo & { session: Open; chunks: string[]; length: number; end: number; decoder: TextDecoder };
+/** A session's terminals end with it. A branch's outlive chats and sessions: they belong to the person who opened them. */
+type Owner = { kind: 'session'; open: Open } | { kind: 'branch'; user: string };
+type Terminal = TerminalInfo & { owner: Owner; chunks: string[]; length: number; end: number; decoder: TextDecoder };
 
 // What a terminal printed stays in the core's memory for the panel to show again, never in logs or a database.
 const keep = 512 * 1024;
@@ -54,20 +61,40 @@ function pieces(text: string) {
 
 /**
  * S7-06: the person's terminals. Each opens in a working copy of the open session and ends with it: another session,
- * a closed app or a stopped Codex host closes it. The agent has no channel to these terminals.
+ * a closed app or a stopped Codex host closes it. S8-12: one of a branch lasts until the person closes it, signs out or
+ * removes the branch. The agent has no channel to these terminals.
  */
 export function createTerminals(options: TerminalOptions) {
   const open = new Map<string, Terminal>();
   const same = (a: Identity, b: Identity) => a.threadId === b.threadId && a.generation === b.generation;
   // A terminal belongs to the session it was opened in; switching sessions keeps the chat's thread and generation.
-  const mine = (terminal: Terminal) => { const chat = options.chat(); return same(terminal.session, chat) && terminal.session.session === chat.session; };
-  const info = ({ id, copy, title, ended }: Terminal): TerminalInfo => ({ id, copy, title, ...(ended && { ended }) });
+  const mine = ({ owner }: Terminal) => {
+    if (owner.kind === 'branch') return owner.user === options.user();
+    const chat = options.chat();
+    return same(owner.open, chat) && owner.open.session === chat.session;
+  };
+  const info = ({ id, copy, title, run, ended }: Terminal): TerminalInfo => ({ id, copy, title, ...(run && { run }), ...(ended && { ended }) });
+  const of = (kind: Owner['kind']) => [...open.values()].filter(terminal => terminal.owner.kind === kind);
+  /** Room for one more of the kind. Ended terminals stay to be read until there is none; live ones are never pushed out. */
+  function room(kind: Owner['kind']) {
+    const all = of(kind);
+    if (all.filter(terminal => !terminal.ended).length >= maxTerminals) return false;
+    for (const old of all.filter(terminal => terminal.ended).slice(0, Math.max(0, all.length - maxTerminals + 1))) open.delete(old.id);
+    return true;
+  }
+  const start = (terminal: Terminal, cwd: string, size: TerminalSize, run?: string) =>
+    request({ method: 'terminalOpen', terminal: terminal.id, start: { cwd, size, ...options.profile(run) } });
   function current(identity: Identity) {
     if (!same(identity, options.chat())) throw new Error('Чат недоступен.');
   }
+  function signedIn(generation: number) {
+    const user = options.user(generation);
+    if (!user) throw new Error('Терминал недоступен.');
+    return user;
+  }
   function find(id: string, identity?: Identity) {
     const terminal = open.get(id);
-    if (!terminal || !mine(terminal) || identity && !same(identity, terminal.session))
+    if (!terminal || !mine(terminal) || identity && !(terminal.owner.kind === 'session' && same(identity, terminal.owner.open)))
       throw new Error('Терминал недоступен.');
     return terminal;
   }
@@ -75,9 +102,9 @@ export function createTerminals(options: TerminalOptions) {
     const reply = await options.invoke(command, 15_000);
     if (reply.type !== 'ok') throw new Error(reply.type === 'fault' && reply.code === 'busy' ? 'Открыто слишком много терминалов.' : 'Терминал недоступен.');
   }
-  function stop(terminal: Terminal) {
+  async function stop(terminal: Terminal) {
     open.delete(terminal.id);
-    if (!terminal.ended) void options.invoke({ method: 'terminalClose', terminal: terminal.id }, 5000).catch(() => {});
+    if (!terminal.ended) await options.invoke({ method: 'terminalClose', terminal: terminal.id }, 5000).catch(() => {});
   }
   function ended(terminal: Terminal, code: number | null) {
     if (terminal.ended) return;
@@ -99,32 +126,63 @@ export function createTerminals(options: TerminalOptions) {
   const handlers: Handlers = {
     'terminal.list': input => {
       current(input);
-      return [...open.values()].filter(mine).map(info);
+      return of('session').filter(mine).map(info);
     },
     'terminal.open': async input => {
       current(input);
-      // Ended terminals stay to be read until there is no room; live ones are never pushed out.
-      const all = [...open.values()];
-      if (all.filter(terminal => !terminal.ended).length >= maxTerminals) throw new Error('Открыто слишком много терминалов.');
+      // The saved session as it was when the copies were looked up. `still()` compares thread and generation only, which
+      // a switch of sessions keeps: a switch during the await would record a copy of the old session under the new one.
+      const session = options.chat().session;
       const { found, current: still } = await options.copies(input);
+      if (options.chat().session !== session) throw new Error('Чат недоступен.');
       const copy = found.find(item => item.id === input.copy);
       if (!copy || !registered(copy.copy)) throw new Error('Рабочая папка недоступна.');
-      for (const old of all.filter(terminal => terminal.ended)) if (open.size >= maxTerminals) open.delete(old.id);
+      if (!room('session')) throw new Error('Открыто слишком много терминалов.');
       const terminal: Terminal = { id: randomUUID(), copy: copy.id, title: copy.title,
-        session: { threadId: input.threadId, generation: input.generation, session: options.chat().session },
+        owner: { kind: 'session', open: { threadId: input.threadId, generation: input.generation, session } },
         chunks: [], length: 0, end: 0, decoder: new TextDecoder() };
       open.set(terminal.id, terminal);
       try {
-        await request({ method: 'terminalOpen', terminal: terminal.id, start: { cwd: copy.copy.path, size: input.size, ...options.profile() } });
+        await start(terminal, copy.copy.path, input.size);
         if (!still() || !mine(terminal) || open.get(terminal.id) !== terminal) throw new Error('Чат недоступен.');
       } catch (error) {
-        stop(terminal);
+        void stop(terminal);
         throw error;
       }
       return info(terminal);
     },
     'terminal.attach': input => {
       const terminal = find(input.id, input);
+      return { data: terminal.chunks.join(''), end: terminal.end };
+    },
+    'repos.terminals': ({ generation }) => {
+      signedIn(generation);
+      return of('branch').filter(mine).map(info);
+    },
+    'repos.openTerminal': async (input): Promise<BranchTerminal> => {
+      const user = signedIn(input.generation);
+      const place = await options.branch(input);
+      if (!place) return { ok: false, reason: 'missing' };
+      if (!registered(place.copy)) return { ok: false, reason: 'changed' };
+      const run = input.run && place.commands[input.run];
+      if (input.run && !run) return { ok: false, reason: 'command' };
+      // The person may have signed out while the copy was looked up.
+      if (options.user() !== user) return { ok: false, reason: 'failed' };
+      if (!room('branch')) return { ok: false, reason: 'limit' };
+      const terminal: Terminal = { id: randomUUID(), copy: input.branch, title: place.title, ...(input.run && { run: input.run satisfies CommandKind }),
+        owner: { kind: 'branch', user }, chunks: [], length: 0, end: 0, decoder: new TextDecoder() };
+      open.set(terminal.id, terminal);
+      try {
+        await start(terminal, place.copy.path, input.size, run ?? undefined);
+        if (mine(terminal) && open.get(terminal.id) === terminal) return { ok: true, terminal: info(terminal) };
+      } catch { /* The host said no; the window learns that it did not start. */ }
+      void stop(terminal);
+      return { ok: false, reason: 'failed' };
+    },
+    'repos.attachTerminal': ({ generation, id }) => {
+      signedIn(generation);
+      const terminal = find(id);
+      if (terminal.owner.kind !== 'branch') throw new Error('Терминал недоступен.');
       return { data: terminal.chunks.join(''), end: terminal.end };
     },
     'terminal.input': async ({ id, data }) => {
@@ -139,7 +197,7 @@ export function createTerminals(options: TerminalOptions) {
       return null;
     },
     'terminal.close': ({ id }) => {
-      stop(find(id));
+      void stop(find(id));
       return null;
     },
   };
@@ -159,14 +217,22 @@ export function createTerminals(options: TerminalOptions) {
     },
     /** Another session took the chat: its terminals end with it. */
     sync() {
-      for (const terminal of [...open.values()]) if (!mine(terminal)) stop(terminal);
+      for (const terminal of of('session')) if (!mine(terminal)) void stop(terminal);
+    },
+    /** Another person signed in, or nobody is: the terminals of the branches were somebody else's. */
+    signedIn(user: string | undefined) {
+      for (const terminal of of('branch')) if (terminal.owner.kind === 'branch' && terminal.owner.user !== user) void stop(terminal);
+    },
+    /** The working copy is about to be removed: every shell in it ends first. */
+    async leave(copy: string) {
+      await Promise.all([...open.values()].filter(terminal => terminal.copy === copy).map(stop));
     },
     /** The Codex host stopped, and its app-server took the shells along. */
     lost() {
       for (const terminal of open.values()) ended(terminal, null);
     },
     close() {
-      for (const terminal of [...open.values()]) stop(terminal);
+      for (const terminal of [...open.values()]) void stop(terminal);
     },
   };
 }
@@ -178,22 +244,23 @@ const passed = ['PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'LC_MESSAGES', 'USER', 'LO
  * The person's own shell, as a terminal app would start it: their home, a login shell and the usual variables. Nothing of
  * Flow's own goes along: no FLOW_* or CODEX_* variable, no Electron or Node setting, no token.
  */
-export function terminalProfile(source: NodeJS.ProcessEnv = process.env, account = userInfo()): Pick<TerminalStart, 'command' | 'env'> {
+export function terminalProfile(source: NodeJS.ProcessEnv = process.env, account = userInfo(), run?: string): Pick<TerminalStart, 'command' | 'env'> {
   const env: Record<string, string> = {};
   for (const key of passed) if (source[key]) env[key] = source[key]!;
-  if (process.platform === 'win32') return { command: [env.ComSpec ?? 'C:\\Windows\\System32\\cmd.exe'], env: { ...env, TERM: 'xterm-256color' } };
+  if (process.platform === 'win32') return { command: [env.ComSpec ?? 'C:\\Windows\\System32\\cmd.exe', ...run ? ['/s', '/c', run] : []], env: { ...env, TERM: 'xterm-256color' } };
   let shells: string[] = [];
   try { shells = readFileSync('/etc/shells', 'utf8').split('\n').map(line => line.trim()).filter(line => line.startsWith('/')); } catch { /* none listed */ }
   const shell = [source.SHELL, account.shell].find(path => !!path && isAbsolute(path) && shells.includes(path) && existsSync(path)) ??
     (existsSync('/bin/zsh') ? '/bin/zsh' : '/bin/sh');
   return {
-    command: [shell, '-l'],
+    // A saved command finds what a typed one does: many set their PATH (nvm, for one) only in the file of an interactive shell.
+    command: run ? [shell, '-lic', run] : [shell, '-l'],
     env: { LANG: 'en_US.UTF-8', ...env, HOME: account.homedir, SHELL: shell, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'Flow' },
   };
 }
 /** In tests the shell reads no profile of the person and keeps its home in the test FLOW_HOME. */
-export function testTerminalProfile(home: string): Pick<TerminalStart, 'command' | 'env'> {
+export function testTerminalProfile(home: string, run?: string): Pick<TerminalStart, 'command' | 'env'> {
   const folder = join(home, 'state', 'terminal-test');
   mkdirSync(folder, { recursive: true, mode: 0o700 });
-  return { command: ['/bin/sh', '-i'], env: { HOME: folder, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8', TERM: 'xterm-256color', PS1: '$ ' } };
+  return { command: ['/bin/sh', ...run ? ['-c', run] : ['-i']], env: { HOME: folder, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8', TERM: 'xterm-256color', PS1: '$ ' } };
 }

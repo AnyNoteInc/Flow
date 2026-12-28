@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { transferFile } from '@flow/config';
 import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
-import { defaultProcessMemory, paymentRuleFor, requests, projectForTransfer, type ImportPreview, type PortableSettings } from '@flow/shared';
+import { defaultProcessMemory, paymentRuleFor, internalTool, requests, projectForTransfer, type ImportPreview, type PortableSettings, type ToolPolicy } from '@flow/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { localProject } from './access';
 import { examples } from './repositories';
@@ -35,7 +35,8 @@ function seed() {
   db.permissions.set('chat', 'workflow_list', 'deny');
   db.routing.save({ ...paymentRuleFor('billing'), revision: 0, contains: 'Не разглашать эту фразу' });
   const { id, remote, links } = examples[0]!;
-  db.repos.save({ id, remote, source: 'clone', links, enabled: true, defaultBranch: 'main', perimeter: true,
+  // The channel is what a repository of an older «Поток» still names.
+  db.repos.save({ id, remote, source: 'clone', links: { ...links, mattermostChannel: 'catalog-dev' }, enabled: true, defaultBranch: 'main', perimeter: true,
     agents: ['reviewer', 'developer'], workflows: ['sentry-fix'], setup: 'pnpm install', test: 'pnpm test' }, null, db.access.epoch());
   writeFileSync(join(home, 'memory/user.md'), 'Личная заметка');
   writeFileSync(join(home, 'mcp/docs.toml'), 'Содержимое сервера');
@@ -45,7 +46,7 @@ it('writes stable portable values and named references with no session details, 
   seed();
   const redactor = createRedactor();
   redactor.protect('Не разглашать эту фразу');
-  const external = { policies: () => [{ origin: { kind: 'user' as const }, endpoint: 'stdio/flow-search', role: 'chat' as const, name: 'ext_docs__search', policy: 'deny' as const, domain: 'ask' as const }] };
+  const external = { policies: () => [{ origin: { kind: 'user' as const }, endpoint: 'stdio/docs', role: 'chat' as const, name: 'ext_docs__search', policy: 'deny' as const, domain: 'ask' as const }] };
   const save = settingsTransfer({ home, db, account, redactor, external }).handlers['settings.export']!;
   expect(requests['settings.export'].args.safeParse(['elsewhere'])).toEqual(expect.objectContaining({ success: false }));
   expect(await save()).toBe('flow.export.toml');
@@ -95,7 +96,7 @@ it('keeps the previous file intact when serialization or filesystem validation f
 it('refuses missing sessions, unrelated profiles, unrecognized settings and changed roots', () => {
   const redactor = createRedactor();
   for (const identity of [{ ...account, sessionId: () => undefined }, { ...account, owner: () => 'b'.repeat(64) }])
-    expect(() => settingsTransfer({ home, db, account: identity, redactor }).handlers['settings.export']!()).toThrow();
+    expect(settingsTransfer({ home, db, account: identity, redactor }).handlers['settings.export']!()).toEqual({ refused: 'account' });
   const value = portableSnapshot(db, owner);
   const file = transferFile(home, redactor.containsSecret);
   writeFileSync(path, 'format = 99\n');
@@ -169,7 +170,8 @@ function prepare() {
   const write = (next: PortableSettings = value) => file.write(next);
   write();
   let user = owner, sessionId = session;
-  const confirm = vi.fn(async () => true);
+  const confirm = vi.fn<(preview: ImportPreview, windows: string[]) => Promise<boolean>>(async () => true);
+  const choices: ToolPolicy[] = ['deny'];
   const notify = vi.fn();
   const commitStep = vi.fn();
   const host = settingsTransfer({ home, db, account: {
@@ -177,14 +179,18 @@ function prepare() {
     sessionId: () => sessionId,
   }, redactor, runtime: {
     active: () => true, exclusive: fn => fn(), confirm, notify, environment: () => ({
-      workflow: () => false, toolChoices: () => ['deny'], declarations: [],
+      workflow: () => false, toolChoices: () => choices, declarations: [],
     }),
     async prepare(_value, _groups, commit) { commitStep(); commit(); },
   } });
   const select = ({ id, digest }: ImportPreview) => ({ id, digest, generation: 1 });
-  const review = () => host.handlers['settings.import']!('flow.export.toml');
+  const review = async () => {
+    const plan = await host.handlers['settings.import']!('flow.export.toml');
+    if ('refused' in plan) throw new Error(plan.refused);
+    return plan;
+  };
   const apply = (arg: ImportPreview) => host.handlers['settings.applyImport']!(select(arg));
-  return { value, review, apply, host, confirm, notify, commitStep, write, select, redactor,
+  return { choices, value, review, apply, host, confirm, notify, commitStep, write, select, redactor,
     sessionChange() { sessionId = randomUUID(); }, ownerChange() { user = 'b'.repeat(64); } };
 }
 
@@ -219,7 +225,7 @@ it('reviews all changes, backs up the previous WAL state and applies only availa
     expect(JSON.parse(String(prior))).toEqual({ notifications: false });
     expect(previous.prepare('SELECT count(*) FROM repos').pluck().get()).toBe(0);
   } finally { previous.close(); }
-  await expect(f.apply(plan)).rejects.toThrow();
+  expect(await f.apply(plan)).toEqual({ confirmed: false, stale: true });
   expect((await f.review()).changes).toEqual([]);
 });
 
@@ -235,7 +241,7 @@ it.each(['version', 'parse', 'unknown', 'command', 'credential', 'schedule'])('r
     schedule: first.replace('0 9 * * 1', '0 9 31 2 *'),
   };
   writeFileSync(path, changes[failure as keyof typeof changes]);
-  await expect(async () => f.review()).rejects.toThrow();
+  await expect(f.review()).rejects.toThrow('invalid');
   expect(db.getSettings('general').theme).toBe('light');
   expect(f.confirm).not.toHaveBeenCalled();
 });
@@ -259,7 +265,8 @@ it.each(['file', 'settings', 'owner', 'session', 'generation', 'cancel', 'timeou
       vi.spyOn(db.repos, 'save').mockImplementationOnce((...args) => { saved(...args); throw new Error('Interrupted'); });
     }
     const pending = failure === 'generation' ? f.host.handlers['settings.applyImport']!({ ...f.select(plan), generation: 2 }) : f.apply(plan);
-    await expect(pending).rejects.toThrow();
+    if (failure === 'backup' || failure === 'transaction') await expect(pending).rejects.toThrow();
+    else expect(await pending).toEqual({ confirmed: false, stale: true });
     expect(portableSnapshot(db, owner)).toEqual(initial);
     expect(f.notify).not.toHaveBeenCalled();
     expect(db.routing.list()).toEqual([]);
@@ -270,7 +277,7 @@ it('requires the native decision and consumes a preview on decline without a bac
   f.confirm.mockResolvedValueOnce(false);
   const plan = await f.review();
   expect(await f.apply(plan)).toEqual({ confirmed: false });
-  await expect(f.apply(plan)).rejects.toThrow();
+  expect(await f.apply(plan)).toEqual({ confirmed: false, stale: true });
   expect(f.commitStep).not.toHaveBeenCalled();
   expect(db.getSettings('general').theme).toBe('light');
   expect(db.backups().backups).toBe(0);
@@ -284,10 +291,65 @@ it('rejects a protected old value at preview and again before confirmation, incl
   const plan = await f.review();
   expect(plan.changes.some(row => row.before === 'catalog-dev')).toBe(true);
   f.redactor.protect('catalog-dev');
-  await expect(f.apply(plan)).rejects.toThrow();
+  expect(await f.apply(plan)).toEqual({ confirmed: false, stale: true });
   expect(f.confirm).not.toHaveBeenCalled();
-  await expect(async () => f.review()).rejects.toThrow();
+  await expect(f.review()).rejects.toThrow('invalid');
 });
+it('names the update settings in words and keeps a chosen channel the file does not name', async () => {
+  const f = prepare();
+  expect(portableSnapshot(db, owner).updates).toEqual({ updateCheck: true, updateDownload: true });
+  f.write({ ...f.value, updates: { updateCheck: false, updateDownload: false } });
+  db.setSettings('updates', { updateChannel: 'stable' });
+  const updates = async () => (await f.review()).changes.filter(row => row.group === 'updates').map(({ label, before, after }) => [label, before, after]);
+  expect(await updates()).toEqual([['Проверка новых версий', 'Да', 'Нет'], ['Скачивание заранее', 'Да', 'Нет']]);
+  f.write({ ...f.value, updates: { updateChannel: 'pilot', updateCheck: true, updateDownload: true } });
+  expect(await updates()).toEqual([['Какие версии предлагать', 'Только основные', 'Пробные и основные']]);
+});
+
+it('says what stands in the way of a transfer, and never replaces a file that is not an export', async () => {
+  const f = prepare();
+  const save = f.host.handlers['settings.export']!, read = () => f.host.handlers['settings.import']!('flow.export.toml');
+  rmSync(path);
+  expect(await read()).toEqual({ refused: 'missing' });
+  writeFileSync(path, 'Мои заметки');
+  expect([await read(), await save()]).toEqual([{ refused: 'invalid' }, { refused: 'invalid' }]);
+  expect(readFileSync(path, 'utf8')).toBe('Мои заметки');
+  rmSync(path);
+  seed();
+  f.redactor.protect('catalog-dev');
+  expect(await save()).toEqual({ refused: 'secret' });
+  f.ownerChange();
+  expect([await read(), await save()]).toEqual([{ refused: 'account' }, { refused: 'account' }]);
+});
+
+// S8-13: the real profile transfers the same file, but its repositories stay with the computer they are on.
+it('works in the real profile, where repositories are left out and a rule needs its process', async () => {
+  const f = prepare();
+  const file = readFileSync(path);
+  db.close();
+  rmSync(home, { recursive: true });
+  for (const part of ['state', 'backups', 'memory', 'mcp']) mkdirSync(join(home, part), { recursive: true });
+  db = await openStorage(home, { mode: 'live', migrationsFolder });
+  const { handlers } = settingsTransfer({ home, db, account, redactor: createRedactor(), runtime: {
+    active: () => true, exclusive: fn => fn(), confirm: async () => true, notify: vi.fn(),
+    environment: () => ({ workflow: () => false, toolChoices: () => ['deny'], declarations: [] }), async prepare(_value, _groups, commit) { commit(); },
+  } });
+  expect(await handlers['settings.export']!()).toEqual({ refused: 'account' });
+  db.memory(owner).claim();
+  expect(await handlers['settings.export']!()).toBe('flow.export.toml');
+  expect(readFileSync(path, 'utf8')).not.toContain('billing-api');
+  expect(transferFile(home, () => false).read().value.data.runRetentionDays).toBe(3650);
+  writeFileSync(path, file);
+  const plan = await handlers['settings.import']!('flow.export.toml');
+  if ('refused' in plan) throw new Error(plan.refused);
+  expect(plan.changes.map(row => row.group)).not.toContain('repos');
+  expect(plan.changes.map(row => row.group)).not.toContain('rules');
+  expect(plan.warnings.join(' ')).toMatch(/Репозитории в файле пропущены.*payment-errors/s);
+  expect(await handlers['settings.applyImport']!(f.select(plan))).toMatchObject({ confirmed: true });
+  expect(db.getSettings('general').theme).toBe('dark');
+  expect([db.repos.list(), db.routing.list()]).toEqual([[], []]);
+});
+
 it('notifies only about changed rules and excludes local text filters from previews', async () => {
   const f = prepare();
   db.routing.save({ ...paymentRuleFor('billing'), id: 'private', revision: 0, contains: 'Частная строка' });
@@ -308,38 +370,59 @@ it('refuses to apply a snapshot if its verified database backup is replaced duri
   expect(db.getSettings('general').theme).toBe('light');
 });
 
-it('imports only a disabled personal or bot template, accepts the old format and never reinstates a revoked grant', async () => {
+// S8-03: a file of an older «Поток» may still list channels: it is read, they are named as skipped, and nothing is stored.
+it('accepts a file with channels, warns that they are gone and writes none of them back', async () => {
   const f = prepare();
-  const legacy = { ...f.value };
-  delete legacy.communications;
-  f.write(legacy);
-  expect(transferFile(home,() => false).read().value.communications).toBeUndefined();
-  const mails = { channel:'mail',connection:'training-mail' } as const;
-  const tg = { channel:'telegram',connection:'tg-personal' } as const;
-  const bot = { channel:'mattermost',connection:'mm-notices' } as const;
-  const store = db.comms(owner);
-  store.configure({ ...store.access(mails), enabled:true,allowReply:true });
-  const old = store.access(mails);
-  const snapshot = portableSnapshot(db,owner);
-  expect(snapshot.communications).toEqual([{channel:'mail',purpose:'personal'}]);
-  store.configure({ ...old,enabled:false,allowReply:false });
-  f.value.communications = [...snapshot.communications!, { channel:'telegram',purpose:'personal' },{ channel:'mattermost',purpose:'notices' }];
+  f.value.communications = [{ channel: 'telegram', purpose: 'personal' }, { channel: 'mattermost', purpose: 'notices' }];
   f.write();
-  const text = readFileSync(path,'utf8');
-  for (const privateField of [owner,session,mails.connection,'allowReply','@example.invalid','revision','comm_settings'])
-    expect(text).not.toContain(privateField);
   const review = await f.review();
-  expect(review.changes.filter(row=>row.after==='Шаблон без доступа')).toHaveLength(2);
+  expect(review.warnings).toContain('Каналов связи в «Потоке» больше нет: их настройки пропущены.');
+  expect(JSON.stringify(review.changes)).not.toMatch(/telegram|mattermost/);
   expect((await f.apply(review)).confirmed).toBe(true);
-  expect(store.access(mails)).toMatchObject({ enabled:false,allowReply:false,revision:2 });
-  expect(() => store.configure(old)).toThrow('Stale permissions');
-  for (const p of [tg,bot]) {
-    expect(store.registered(p)).toBe(true);
-    expect(store.access(p)).toMatchObject({ enabled:false,allowReply:false,revision:0 });
-    expect(db.comms('c'.repeat(64)).registered(p)).toBe(false);
-  }
-  for (const profile of [{channel:'mail',purpose:'notices'},{channel:'telegram',purpose:'personal',enabled:true},
-    {channel:'telegram',purpose:'personal',connection:'other'}]) {
-    expect(() => f.write({ ...f.value,communications:[profile] } as PortableSettings)).toThrow();
-  }
+  expect(portableSnapshot(db, owner)).not.toHaveProperty('communications');
+  for (const profile of [{ channel: 'mail', purpose: 'other' }, { channel: 'telegram', purpose: 'personal', enabled: true }])
+    expect(() => f.write({ ...f.value, communications: [profile] } as PortableSettings)).toThrow();
+});
+
+// S8-04: so may the rights of tools that read Grafana, Elasticsearch and Jaeger, which «Поток» has no more.
+it('accepts a file with the rights of removed tools and takes over only the others', async () => {
+  const f = prepare();
+  f.value.permissions.tools.push({ role: 'analyst', name: 'watch_list', policy: 'deny' });
+  f.write();
+  const text = readFileSync(path, 'utf8');
+  expect(text).toContain('watch_list');
+  writeFileSync(path, text.replace('watch_list', 'trace_get'));
+  expect((await f.apply(await f.review())).confirmed).toBe(true);
+  expect(portableSnapshot(db, owner).permissions.tools).toEqual([{ role: 'analyst', name: 'memory_search', policy: 'deny' }]);
+});
+
+it('names in the system window what will be deleted and every right that grows, however many there are', async () => {
+  db.setSettings('data', { runRetentionDays: 3650, logRetentionDays: 30 });
+  const others = internalTool.options;
+  for (const name of others) db.permissions.set('chat', name, 'deny');
+  db.access.change({ kind: 'application', epoch: db.access.epoch(), enabled: false }, localProject);
+  db.setSettings('memory', { memoryEnabled: true });
+  const f = prepare();
+  f.value.data.runRetentionDays = 1;
+  f.value.permissions.browser = 'ask';
+  f.choices.push('allow');
+  f.value.permissions.tools = [...others.map(name => ({ role: 'chat' as const, name, policy: 'allow' as const })), { role: 'analyst', name: 'memory_search', policy: 'deny' }];
+  f.value.memory.memoryEnabled = false;
+  f.write();
+  f.confirm.mockResolvedValueOnce(false);
+  const plan = await f.review();
+  expect(await f.apply(plan)).toEqual({ confirmed: false });
+  const [, windows] = f.confirm.mock.calls[0]!, text = windows.join('\n');
+  expect(windows.length).toBeGreaterThan(1);
+  expect(windows[0]).toContain('Хранение истории в днях · Без срока → 1');
+  expect(windows[0]).toContain('Хранение журналов в днях · 30 → 17');
+  expect(windows[0]).toMatch(/удал[^.]*безвозвратно/);
+  expect(text).toContain('Работа агента в программах · Запретить → Спрашивать');
+  for (const line of ['Код внутри периметра · — → Нет', 'Включено · — → Да', 'Установка · — → pnpm install']) expect(text).toContain('catalog-api · ' + line);
+  for (const name of others) expect(text).toContain('chat · ' + name + ' · Запретить → Разрешить');
+  // What gets narrower is only counted here: the comparison shows it.
+  expect(text).not.toContain('analyst · memory_search');
+  expect(text).not.toContain('Память чатов');
+  expect(text).toMatch(/Остальные изменения · \d+/);
+  for (const window of windows) { expect(window.length).toBeLessThan(2500); expect(window.split('\n').length).toBeLessThan(32); }
 });

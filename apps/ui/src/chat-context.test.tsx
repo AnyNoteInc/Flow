@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { switchModel, usageText } from './chat-context'
-import { diffLines } from './chat-panel'
+import { diffLines } from './diff'
 
 const models = [
   { id: 'gpt-a', name: 'A', isDefault: true, efforts: ['low', 'medium', 'high'], effort: 'medium' },
