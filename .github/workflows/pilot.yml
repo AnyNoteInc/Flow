@@ -46,9 +46,11 @@ jobs:
       - name: Собрать DMG
         env:
           FLOW_BUILD_NUMBER: ${{ github.run_number }}
-        # При подписи electron-builder открывает сразу тысячи файлов n8n, предела раннера по умолчанию не хватает.
+        # Перед подписью osx-sign открывает разом все файлы приложения, а с n8n их больше 116 тысяч.
+        # Предел процесса на macOS не выше предела ядра, поэтому поднимаются оба.
         run: |
-          ulimit -n 65536
+          sudo sysctl -w kern.maxfiles=524288 kern.maxfilesperproc=262144
+          ulimit -n 262144
           FLOW_N8N_ARCHIVES="$RUNNER_TEMP/n8n" pnpm --filter @flow/desktop run package --pilot
       - name: Запустить приложение в новом профиле
         run: pnpm --filter @flow/desktop run smoke:release --pilot
