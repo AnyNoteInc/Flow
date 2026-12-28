@@ -1,5 +1,6 @@
 import { linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -19,9 +20,9 @@ let folder: string;
 let cache: TurboCache;
 let logs: string[];
 
-async function start(overrides: Partial<TurboCacheConfig> = {}, now?: () => number) {
+async function start(overrides: Partial<TurboCacheConfig> = {}, now?: () => number, discardMs?: number) {
   cache = await startTurboCache({ config: turboCacheConfig.parse({ ...config, ...overrides }), folder, secrets: fileSecrets(join(root, 'secrets')),
-    logger: { log: (level, event, msg, context) => logs.push(JSON.stringify({ level, event, msg, context })) }, now });
+    logger: { log: (level, event, msg, context) => logs.push(JSON.stringify({ level, event, msg, context })) }, now, discardMs });
 }
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'flow-turbo-cache-'));
@@ -88,6 +89,52 @@ it('keeps the first artifact of a hash and refuses oversized uploads', async () 
   expect(logs.some(line => line.includes('cache.kept'))).toBe(true);
   expect((await put('1111111111111111', Buffer.alloc(1024 * 1024 + 1))).status).toBe(413);
   expect(readdirSync(folder)).toEqual(['fedcba9876543210']);
+});
+
+const mib = 1024 * 1024;
+/** Sends the whole body before reading a byte of the answer, unlike fetch; stops when the server closes. */
+function sendThenRead(path: string, method: string, declared: number, sent = declared) {
+  return new Promise<{ answer: string; error: string; written: number }>(resolve => {
+    const socket = connect({ port: cache.port, host: '127.0.0.1', allowHalfOpen: true });
+    let answer = '';
+    let error = '';
+    let written = 0;
+    socket.pause();
+    socket.on('error', (failure: NodeJS.ErrnoException) => { error = failure.code ?? 'error'; });
+    socket.on('data', chunk => { answer += chunk.toString(); });
+    socket.on('end', () => socket.end());
+    socket.on('close', () => resolve({ answer, error, written }));
+    socket.write([method + ' ' + path + '?slug=flow HTTP/1.1', 'host: cache', 'authorization: Bearer ' + writer, 'x-artifact-tag: ' + tag,
+      'content-length: ' + declared, '', ''].join('\r\n'));
+    const next = () => {
+      if (written >= sent) { socket.resume(); return; }
+      const part = Buffer.alloc(Math.min(mib, sent - written));
+      socket.write(part, failure => { if (!failure) { written += part.length; next(); } });
+    };
+    next();
+  });
+}
+
+it('delivers the refusal to a client that is still sending the body', async () => {
+  for (const [path, size] of [['/v8/artifacts/1111111111111111', mib + 1], ['/v8/artifacts/1111111111111111', 20 * mib], ['/v8/artifacts/events', mib]] as const) {
+    const { answer, error } = await sendThenRead(path, path.endsWith('events') ? 'POST' : 'PUT', size);
+    expect([answer.split('\r\n')[0], error]).toEqual(['HTTP/1.1 413 Payload Too Large', '']);
+    expect(answer).toMatch(/connection: close/i);
+    expect(answer).toContain('{"error":{"code":"size","message":"size"}}');
+  }
+  expect(readdirSync(folder)).toEqual([]);
+});
+
+it('stops reading a refused body at the size and time limits', async () => {
+  const huge = await sendThenRead('/v8/artifacts/1111111111111111', 'PUT', 1024 * mib);
+  expect(huge.written).toBeGreaterThan(32 * mib);
+  expect(huge.written).toBeLessThan(128 * mib);
+  await cache.close();
+  await start({}, undefined, 200);
+  // The rest of the declared body never comes: the server closes on its own.
+  const stalled = await sendThenRead('/v8/artifacts/1111111111111111', 'PUT', 2 * mib, 1000);
+  expect([stalled.answer.split('\r\n')[0], stalled.error]).toEqual(['HTTP/1.1 413 Payload Too Large', '']);
+  expect(readdirSync(folder)).toEqual([]);
 });
 
 it('does not follow a planted link and prunes old artifacts and stale uploads', async () => {
