@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, realpath, rm } from 'node:fs/promises';
+import { lstat, mkdir, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { closedFolders } from '@flow/config';
 import type { LocalBranchRow, Storage } from '@flow/db';
 import {
   branchCopy, branchOutgoing, branchState, commitBranch, createBranch, fetchCommand, findInCopy, listFolder, localClone, personAuthor, personBranches, pushBranch,
-  readBranchFile, removeBranch, syncClone, updateBranch, viewReason, workingChanges, workingDiff, writeBranchFile, type BranchBase, type BranchHome, type WorkingCopy,
+  readBranchFile, removeBranch, removeFolder, syncClone, updateBranch, viewReason, workingChanges, workingDiff, writeBranchFile, type BranchBase, type BranchHome, type WorkingCopy,
 } from '@flow/engine';
 import {
   branchFile, branchListing, branchPushCard, branchPushOutcome, branchSave, credentialLiteral, localBranchesResult, localBranchName, sensitiveKey, workspaceLocation,
@@ -161,7 +161,7 @@ export function localBranchHandlers(options: Options) {
       if (!made.ok) {
         db.branches.removeBranch(added.id);
         // The first branch did not come: the clone made for it goes too, nothing of the person's code stays behind.
-        if (!db.branches.branches(row.id).length) await rm(localClone(home, row.id), { recursive: true, force: true });
+        if (!db.branches.branches(row.id).length) await removeFolder(localClone(home, row.id));
         return refused(input, made.reason);
       }
       return view(input, { created: added.id });

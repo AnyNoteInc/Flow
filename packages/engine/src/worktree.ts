@@ -1,9 +1,10 @@
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, opendir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, opendir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, normalize } from 'node:path';
 import { z } from 'zod';
 import { simpleGit } from 'simple-git';
 import { proposedFile, type ProposedFile, runId, workspaceLocation, type WorkspaceLocation } from '@flow/shared';
+import { removeFolder } from './remove-folder.js';
 
 const configFile = 'checkout.json';
 const marker = '.flow-rehearsal';
@@ -109,9 +110,10 @@ export async function createSampleWorktree(home: string, id: string, location: W
     await check();
     closed = true;
     // Both directories belong to this run. Removing both also removes the worktree registration.
-    if (treeIdentity) await rm(path, { recursive: true, force: true });
+    // A terminal of the session may have worked in them, and what it started may still write there.
+    if (treeIdentity) await removeFolder(path);
     await check(false);
-    await rm(repo, { recursive: true, force: true });
+    await removeFolder(repo);
   }
   try {
     await mkdir(path, { mode: 0o700 });
@@ -325,9 +327,9 @@ async function removeSample(home: string, location: WorkspaceLocation, id: strin
   await directory(repo, sample);
   if (tree) {
     await directory(path, tree);
-    await rm(path, { recursive: true });
+    await removeFolder(path);
   }
   await check();
   await directory(repo, sample);
-  await rm(repo, { recursive: true });
+  await removeFolder(repo);
 }
