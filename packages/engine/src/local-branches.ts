@@ -11,6 +11,7 @@ import { literal, type WorkingCopy } from './changes.js';
 import {
   cloneFormat, emptyTrees, findGit, gitFor, personRepository, quoted, remoteHost, remotesOf, shownRemote, smallFile, words, type Git, type OpenRepository,
 } from './local-repos.js';
+import { removeFolder } from './remove-folder.js';
 
 // S7-11: Flow's own clone of a repository of the person's folder, and a working copy of each branch in it. Git reads
 // the person's repository only in its sandbox (S7-10), to write a bundle into the clone; every other command runs on the
@@ -494,22 +495,33 @@ export async function pushBranch(home: BranchHome, repository: string, url: stri
     }));
 }
 
-/** Removes the branch's working copy and the branch; the clone goes with its last branch. */
+/** The clone's record of the copy, and no other: a prune would also drop the copies whose .git file someone deleted. */
+async function forgetCopy(clone: string, tree: string, branch: string) {
+  const records = join(clone, '.git', 'worktrees');
+  for (const name of await readdir(records).catch(() => [])) {
+    const back = (await smallFile(join(records, name, 'gitdir')))?.trim();
+    if (back ? back === join(tree, '.git') : name === branch) await removeFolder(join(records, name));
+  }
+}
+/**
+ * Removes the branch's working copy and the branch; the clone goes with its last branch. The agent writes to the copy and its
+ * temporary folder, commands of the terminal to the clone too, and a process they left may still do so. So no `git worktree
+ * remove`: git could write to the clone and all the person's files, and a folder swapped for a link would lead it there.
+ */
 export async function removeBranch(home: BranchHome, repository: string, branch: string, name: string, last: boolean) {
   const clone = localClone(home, repository);
   const tree = branchWorktree(home, branch);
   if (await plainFolder(clone)) {
+    await forgetCopy(clone, tree, branch).catch(() => undefined);
     const git = await own(home, clone, join(clone, '.git')).catch(() => undefined);
-    await git?.(['worktree', 'remove', '--force', tree]).catch(() => undefined);
-    await git?.(['worktree', 'prune']).catch(() => undefined);
     await git?.(['branch', '-D', localBranchName.parse(name)]).catch(() => undefined);
     await git?.(['update-ref', '-d', kept(branch)]).catch(() => undefined);
   }
   if (inside(tree, home.workspace) && tree !== home.workspace) {
-    await rm(tree, { recursive: true, force: true });
-    await rm(tree + '-tmp', { recursive: true, force: true });
+    await removeFolder(tree);
+    await removeFolder(tree + '-tmp');
   }
-  if (last && inside(clone, home.workspace) && clone !== home.workspace) await rm(clone, { recursive: true, force: true });
+  if (last && inside(clone, home.workspace) && clone !== home.workspace) await removeFolder(clone);
 }
 
 // Files of a working copy, for the editor, and of the person's folder, to look at (S8-12): no link is followed, nothing

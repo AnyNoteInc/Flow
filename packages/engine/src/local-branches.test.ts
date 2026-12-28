@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -140,6 +140,58 @@ it('makes a branch with its own working copy, saves files without losing a chang
   expect(existsSync(copy.path)).toBe(false);
   expect(existsSync(localClone(home, repository))).toBe(false);
 });
+
+it('forgets only the copy of the removed branch, also when its record is damaged', async () => {
+  const one = await start('one'), two = await start('two', undefined, [one.item]), three = await start('three', undefined, [one.item, two.item]);
+  const clone = localClone(home, repository), left = () => readdirSync(join(clone, '.git', 'worktrees')).sort();
+  // An agent can delete the .git file of its own copy: another branch's removal must not drop its record.
+  for (const { copy } of [one, two]) rmSync(join(copy.path, '.git'));
+  rmSync(join(three.copy.dir, 'gitdir'));
+  await removeBranch(home, repository, three.item.branch, 'three', false);
+  expect(left()).toEqual([one.item.branch, two.item.branch].sort());
+  await removeBranch(home, repository, one.item.branch, 'one', false);
+  expect(left()).toEqual([two.item.branch]);
+  expect([one, three].map(({ copy }) => existsSync(copy.path) || existsSync(copy.path + '-tmp'))).toEqual([false, false]);
+  expect(git(clone, 'for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/flow').trim().split('\n'))
+    .toEqual(['refs/flow/base/' + two.item.branch, 'refs/heads/two']);
+  await start('one', undefined, [two.item]);
+});
+
+it.skipIf(process.platform !== 'darwin')('removes a copy without touching the clone or a file outside while a process swaps its folders for links', async () => {
+  // `keep` holds the clone, so that a round is not its last branch.
+  const { item } = await start('keep');
+  const victims = [join(base, 'outside'), join(localClone(home, repository), '.git', 'objects', 'victim')];
+  for (const path of victims) {
+    mkdirSync(path);
+    for (let i = 0; i < 300; i++) writeFileSync(join(path, 'f' + i), 'mine\n');
+  }
+  const left = () => victims.map(path => readdirSync(path).length), whole = () => left().join() === '300,300';
+  for (let round = 0; round < 5 && whole(); round++) {
+    const name = 'round-' + round, one = await start(name, undefined, [item]);
+    // A full folder and a link to a place with the same names take turns: a delete by path lists the one and deletes through the other.
+    const swap = spawn(process.execPath, ['-e', `const fs = require('node:fs'), [dir, ...out] = process.argv.slice(1);
+      const move = (from, to) => { try { fs.renameSync(from, to); } catch {} };
+      for (let i = 0; i < 20; i++) {
+        fs.mkdirSync(dir + '/d' + i);
+        for (let k = 0; k < 300; k++) fs.writeFileSync(dir + '/d' + i + '/f' + k, '');
+        fs.symlinkSync(out[i % 2], dir + '/l' + i);
+      }
+      fs.writeFileSync(dir + '/ready', '');
+      for (;;) for (let i = 0; i < 20; i++) {
+        const [d, l, t] = ['/d', '/l', '/t'].map(name => dir + name + i);
+        move(d, t); move(l, d); move(d, l); move(t, d);
+      }`, one.copy.path, ...victims], { stdio: 'ignore' });
+    const ended = new Promise(done => swap.on('exit', done));
+    try {
+      await vi.waitFor(() => expect(existsSync(join(one.copy.path, 'ready'))).toBe(true), { timeout: 10_000, interval: 1 });
+      // The folder may be refused as not empty; what the removal touches is what counts.
+      await removeBranch(home, repository, one.item.branch, name, false).catch(() => undefined);
+    } finally { swap.kill('SIGKILL'); await ended; }
+    await removeBranch(home, repository, one.item.branch, name, false);
+    expect(existsSync(one.copy.path)).toBe(false);
+  }
+  expect(left()).toEqual([300, 300]);
+}, 120_000);
 
 it('reads and writes no file through a link and nothing inside .git', async () => {
   const { copy } = await start('links');
