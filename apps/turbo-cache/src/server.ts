@@ -21,6 +21,8 @@ interface Options {
   /** Called with every resolved token so logs can redact it. */
   protect?: (value: string) => void;
   now?: () => number;
+  /** How long the rest of a refused body is read and dropped; shorter in tests. */
+  discardMs?: number;
 }
 
 const source = 'turbo-cache';
@@ -29,6 +31,8 @@ const headLimit = 512;
 const eventsLimit = 64 * 1024;
 // Behind a port forward every client may share one address, so this is close to the total.
 const connectionsPerAddress = 256;
+// How much of a refused body is read and dropped before the connection closes.
+const discardLimit = 64 * 1024 * 1024;
 const hourMs = 3_600_000;
 const dayMs = 86_400_000;
 
@@ -54,10 +58,39 @@ function send(res: ServerResponse, status: number, body?: unknown) {
   res.end(text);
 }
 
+/**
+ * Answers a request whose body may still be arriving. Closing a socket with unread data resets it,
+ * and the client then sees EPIPE or ECONNRESET instead of the status. So the whole answer goes out
+ * first, the rest of the body is dropped chunk by chunk within the limits, and only then the
+ * connection closes. Nothing of the body is kept.
+ */
+function refuse(req: IncomingMessage, res: ServerResponse, status: number, reason: string, discardMs: number) {
+  const text = JSON.stringify({ error: { code: reason, message: reason } });
+  res.writeHead(status, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text), 'cache-control': 'no-store', connection: 'close' });
+  res.write(text);
+  let left = discardLimit;
+  const finish = () => {
+    clearTimeout(timer);
+    req.off('data', drop);
+    res.end();
+  };
+  const drop = (chunk: Buffer) => {
+    left -= chunk.length;
+    if (left < 0) finish();
+  };
+  const timer = setTimeout(finish, discardMs);
+  // 'close' follows 'end' and also covers a client that hangs up.
+  req.once('close', finish);
+  if (req.closed) finish(); else req.on('data', drop);
+}
+
+/** Chunks of the body; leaving the loop early keeps the socket, so a refusal can still be sent. */
+const chunks = (req: IncomingMessage) => req.iterator({ destroyOnReturn: false }) as AsyncIterable<Buffer>;
+
 async function drain(req: IncomingMessage, limit: number) {
   let size = 0;
-  for await (const chunk of req) {
-    size += (chunk as Buffer).length;
+  for await (const chunk of chunks(req)) {
+    size += chunk.length;
     if (size > limit) throw new HttpError(413, 'size');
   }
 }
@@ -142,10 +175,10 @@ export async function startTurboCache(options: Options) {
     try {
       let size = 0;
       await handle.write(meta);
-      for await (const chunk of req) {
-        size += (chunk as Buffer).length;
+      for await (const chunk of chunks(req)) {
+        size += chunk.length;
         if (size > length) throw new HttpError(413, 'size');
-        await handle.write(chunk as Buffer);
+        await handle.write(chunk);
       }
       if (size !== length) throw new HttpError(400, 'length');
       await handle.sync();
@@ -199,9 +232,7 @@ export async function startTurboCache(options: Options) {
         stats.refused++;
         logger.log('warn', 'cache.refused', 'Запрос к кэшу отклонён', { source, data: { reason, method: req.method ?? '' } });
       } else if (status === 500) logger.log('error', 'cache.failed', 'Ошибка кэша', { source, data: { reason } });
-      // A refused client may still be sending a body: the connection is not kept for it.
-      if (status !== 500) res.setHeader('connection', 'close');
-      if (res.headersSent) res.destroy(); else send(res, status, { error: { code: reason, message: reason } });
+      if (res.headersSent) res.destroy(); else refuse(req, res, status, reason, options.discardMs ?? 5_000);
     });
   };
   // Large artifacts may take minutes to upload.
